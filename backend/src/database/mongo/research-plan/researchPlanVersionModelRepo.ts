@@ -111,7 +111,7 @@ export class MongoResearchPlanVersionRepository
           : null,
         approvedAt: planVersion.getApprovedAt() ?? null,
       },
-      { new: true, session: clientSession },
+      { returnDocument: "after", session: clientSession },
     );
 
     if (!doc) {
