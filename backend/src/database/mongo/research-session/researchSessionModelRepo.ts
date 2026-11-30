@@ -33,6 +33,8 @@ function docToSession(doc: IResearchSession): ResearchSession {
     doc.updatedAt,
     doc.generatedName ?? null,
     doc.customTitle ?? null,
+    doc.generatedNameStatus ?? "not_requested",
+    doc.generatedNameError ?? null,
   );
 }
 
@@ -55,6 +57,8 @@ export class MongoResearchSessionRepository
       userId: new Types.ObjectId(data.userId),
       title: data.title,
       generatedName: data.generatedName ?? null,
+      generatedNameStatus: data.generatedNameStatus ?? "not_requested",
+      generatedNameError: data.generatedNameError ?? null,
       customTitle: data.customTitle ?? null,
       initialQuery: data.initialQuery,
       status: data.status ?? "planning",
@@ -85,6 +89,8 @@ export class MongoResearchSessionRepository
       {
         title: session.getTitle(),
         generatedName: session.getGeneratedName(),
+        generatedNameStatus: session.getGeneratedNameStatus(),
+        generatedNameError: session.getGeneratedNameError(),
         customTitle: session.getCustomTitle(),
         status: session.getStatus(),
         currentPlanVersion: session.getCurrentPlanVersion(),
@@ -97,7 +103,7 @@ export class MongoResearchSessionRepository
         messageCount: session.getMessageCount(),
         completedAt: session.getCompletedAt() ?? null,
       },
-      { new: true, session: clientSession },
+      { returnDocument: "after", session: clientSession },
     );
 
     if (!doc) {
@@ -105,6 +111,38 @@ export class MongoResearchSessionRepository
     }
 
     return docToSession(doc);
+  }
+
+  async setGeneratedNameStatus(
+    id: string,
+    status: "pending" | "processing" | "failed",
+    error: string | null = null,
+  ): Promise<boolean> {
+    if (!Types.ObjectId.isValid(id)) return false;
+    const result = await ResearchSessionModel.updateOne(
+      { _id: new Types.ObjectId(id) },
+      { $set: { generatedNameStatus: status, generatedNameError: error } },
+    ).exec();
+    return result.matchedCount === 1;
+  }
+
+  async saveGeneratedName(id: string, name: string): Promise<boolean> {
+    if (!Types.ObjectId.isValid(id)) return false;
+    const result = await ResearchSessionModel.updateOne(
+      {
+        _id: new Types.ObjectId(id),
+        generatedNameStatus: "processing",
+        generatedName: null,
+      },
+      {
+        $set: {
+          generatedName: name,
+          generatedNameStatus: "completed",
+          generatedNameError: null,
+        },
+      },
+    ).exec();
+    return result.modifiedCount === 1;
   }
 
   /**

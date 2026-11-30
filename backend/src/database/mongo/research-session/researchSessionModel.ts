@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
+import type { GeneratedNameStatus } from "../../../entities/research-session/researchSession";
 
 export type ResearchStatus =
   | "planning"
@@ -13,6 +14,8 @@ export interface IResearchSession extends Document {
 
   title: string;
   generatedName?: string | null;
+  generatedNameStatus: GeneratedNameStatus;
+  generatedNameError?: string | null;
   customTitle?: string | null;
   initialQuery: string;
 
@@ -48,6 +51,16 @@ const researchSessionSchema = new Schema<IResearchSession>(
     generatedName: {
       type: String,
       trim: true,
+      default: null,
+    },
+    generatedNameStatus: {
+      type: String,
+      enum: ["not_requested", "pending", "processing", "completed", "failed"],
+      default: "not_requested",
+      required: true,
+    },
+    generatedNameError: {
+      type: String,
       default: null,
     },
 
