@@ -6,6 +6,7 @@ import {
   type ResearchExecutionStepData,
   type ResearchExecutionStatus,
   type ResearchExecutionStep,
+  type ResearchExecutionInput,
 } from "../../../entities/research-execution/researchExecution";
 import {
   IResearchExecution,
@@ -19,6 +20,7 @@ export interface CreateResearchExecutionData {
   executionId: string;
   requestId: string;
   sessionId: string;
+  input?: ResearchExecutionInput;
 }
 
 export class MongoResearchExecutionRepository {
@@ -61,12 +63,22 @@ export class MongoResearchExecutionRepository {
             requestId: data.requestId,
             sessionId: new Types.ObjectId(data.sessionId),
             planVersionId: null,
+            input: data.input ?? {
+              planApprovalStatus: "awaiting_approval",
+              phase: "plan",
+              conversationHistory: [],
+            },
             status: "pending",
+            retryCount: 0,
             error: null,
             events: createInitialResearchExecutionEvents(),
           },
         },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
+        {
+          returnDocument: "after",
+          upsert: true,
+          setDefaultsOnInsert: true,
+        },
       ).exec();
     } catch (error: unknown) {
       if (
@@ -106,6 +118,35 @@ export class MongoResearchExecutionRepository {
       { $set: { planVersionId: new Types.ObjectId(planVersionId) } },
     ).session(session ?? null).exec();
     this.requireMatched(result.matchedCount, executionId);
+  }
+
+  async updateInput(
+    executionId: string,
+    input: ResearchExecutionInput,
+  ): Promise<void> {
+    const result = await ResearchExecutionModel.updateOne(
+      { executionId },
+      { $set: { input } },
+      { runValidators: true },
+    ).exec();
+    this.requireMatched(result.matchedCount, executionId);
+  }
+
+  async prepareRetry(executionId: string): Promise<number> {
+    const execution = await ResearchExecutionModel.findOneAndUpdate(
+      { executionId, status: "failed" },
+      {
+        $inc: { retryCount: 1 },
+        $set: { status: "pending", error: null },
+      },
+      { returnDocument: "after" },
+    ).exec();
+    if (!execution) {
+      throw new Error(
+        `Research execution "${executionId}" is not in a retryable failed state.`,
+      );
+    }
+    return execution.retryCount;
   }
 
   async deleteBySessionId(

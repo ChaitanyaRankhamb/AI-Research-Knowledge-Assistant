@@ -6,6 +6,7 @@ import {
   type ResearchExecutionStatus,
   type ResearchExecutionSearchResult,
   type ResearchExecutionStep,
+  type ResearchExecutionInput,
 } from "../../../entities/research-execution/researchExecution";
 
 export interface IResearchExecution extends Document {
@@ -13,7 +14,9 @@ export interface IResearchExecution extends Document {
   requestId: string;
   sessionId: Types.ObjectId;
   planVersionId: Types.ObjectId | null;
+  input: ResearchExecutionInput;
   status: ResearchExecutionStatus;
+  retryCount: number;
   error?: ResearchExecutionError | null;
   events: ResearchExecutionEvent[];
   createdAt: Date;
@@ -99,6 +102,54 @@ const executionEventSchema = new Schema<ResearchExecutionEvent>(
   { _id: false },
 );
 
+const executionDocumentSchema = new Schema<
+  NonNullable<ResearchExecutionInput["document"]>
+>(
+  {
+    objectName: { type: String, required: true, trim: true },
+    originalName: { type: String, required: true, trim: true },
+    mimeType: { type: String, required: true, trim: true },
+    sizeBytes: { type: Number, required: true, min: 0 },
+  },
+  { _id: false },
+);
+
+const executionInputSchema = new Schema<ResearchExecutionInput>(
+  {
+    query: String,
+    pastedText: String,
+    userPlanEdits: String,
+    planApprovalStatus: {
+      type: String,
+      enum: ["awaiting_approval", "edit_requested", "approved"],
+      required: true,
+    },
+    phase: {
+      type: String,
+      enum: ["plan", "replan", "execute"],
+      required: true,
+    },
+    conversationHistory: {
+      type: [
+        new Schema(
+          {
+            role: {
+              type: String,
+              enum: ["user", "assistant", "system"],
+              required: true,
+            },
+            content: { type: String, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
+    document: { type: executionDocumentSchema, default: undefined },
+  },
+  { _id: false },
+);
+
 const researchExecutionSchema = new Schema<IResearchExecution>(
   {
     executionId: { type: String, required: true },
@@ -113,12 +164,22 @@ const researchExecutionSchema = new Schema<IResearchExecution>(
       ref: "ResearchPlanVersion",
       default: null,
     },
+    input: {
+      type: executionInputSchema,
+      required: true,
+      default: () => ({
+        planApprovalStatus: "awaiting_approval",
+        phase: "plan",
+        conversationHistory: [],
+      }),
+    },
     status: {
       type: String,
       enum: ["pending", "processing", "completed", "failed", "skipped"],
       default: "pending",
       required: true,
     },
+    retryCount: { type: Number, min: 0, default: 0, required: true },
     error: { type: errorSchema, default: null },
     events: { type: [executionEventSchema], default: [] },
   },
