@@ -3,61 +3,32 @@ import { randomUUID } from "node:crypto";
 import { researchQueryService } from "./research-query.service";
 import { failureResponse, successResponse } from "../../utils/api-response";
 import { parseApiError } from "../../utils/api-error-handler";
-import {
-  ChatMessageSchema,
-  ResearchPlanStepSchema,
-} from "./research-state";
 import { z } from "zod";
-
-const parseJsonField = (value: unknown) => {
-  if (typeof value !== "string") return value;
-
-  try {
-    return JSON.parse(value);
-  } catch {
-    return value;
-  }
-};
-
-const UserRequestSchema = z.object({
-  conversationHistory: z.preprocess(
-    parseJsonField,
-    z.array(ChatMessageSchema).optional(),
-  ),
-  researchPlan: z.preprocess(
-    parseJsonField,
-    z.array(ResearchPlanStepSchema).optional(),
-  ),
-  query: z.string().optional(),
-  sessionId: z.string().trim().min(1).optional(),
-  executionId: z.string().trim().min(1).optional(),
-  requestId: z.string().trim().min(1).optional(),
-  pastedText: z.string().optional(),
-  userPlanEdits: z.string().optional(),
-  action: z.enum(["generate_plan", "edit_plan", "approve_plan"]).optional(),
-  planApproved: z.boolean().optional(),
-});
-
-const validateRequest = (req: Request) => {
-  const validatedData = UserRequestSchema.parse(req.body);
-  return validatedData;
-};
+import { UserRequestSchema } from "../../validations/research-query.validation";
 
 class ResearchQueryController {
   public async handleResearchQuery(
     req: Request,
     res: Response,
   ): Promise<unknown> {
+    // Extract the authenticated user's ID from the request.
     const userId = req.userId;
+
+    // Reject requests from unauthenticated users.
     if (!userId) {
       return failureResponse(res, "Unauthorized - User ID missing", 401);
     }
-    const validatedData = validateRequest(req);
-    const { query, pastedText, userPlanEdits } = validatedData; // extract from validatedData
 
+    // Validate the incoming request body using the Zod schema.
+    const validatedData = UserRequestSchema.parse(req.body);
+
+    // Extract the main query, pasted content, and plan edits.
+    const { query, pastedText, userPlanEdits } = validatedData;
+
+    // Remove unnecessary whitespace from user-provided plan edits.
     const cleanUserEdits = userPlanEdits?.trim();
 
-    // store user action
+    // Determine the requested workflow action based on the provided input.
     const action =
       validatedData.action ??
       (validatedData.planApproved
@@ -65,14 +36,20 @@ class ResearchQueryController {
         : cleanUserEdits
           ? "edit_plan"
           : "generate_plan");
+
+    // Include plan edits only when the user is editing an existing plan.
     const userPlanEditsValue =
       action === "edit_plan" ? cleanUserEdits : undefined;
+
+    // Generate a unique request ID when the client doesn't provide one.
     const requestId = validatedData.requestId ?? randomUUID();
+
+    // Determine the execution ID based on the selected workflow action.
     const executionId =
       (action === "edit_plan" ? requestId : validatedData.executionId) ??
       (action === "approve_plan" ? undefined : requestId);
 
-    // call research query service to process request  
+    // Send the validated request to the research query service.
     try {
       const result = await researchQueryService.processResearchQuery(
         userId,
@@ -80,7 +57,8 @@ class ResearchQueryController {
         pastedText?.trim(),
         req.file,
         validatedData.conversationHistory,
-        {                                  // pass them as optional
+        {
+          // Pass workflow configuration and execution details to the service.
           action,
           userPlanEdits: userPlanEditsValue,
           researchPlan: validatedData.researchPlan,
@@ -89,14 +67,19 @@ class ResearchQueryController {
           requestId,
         },
       );
+
+      // Return HTTP 202 to indicate that the request was accepted for processing.
       return successResponse(
         res,
-        "Research query processed successfully.",
+        "Research query accepted for background processing.",
         result,
+        202,
       );
     } catch (error: unknown) {
-      const parsed = parseApiError(error, "ResearchQueryController"); // parsing api related errors
+      // Normalize API errors into a consistent structure for logging and response.
+      const parsed = parseApiError(error, "ResearchQueryController");
 
+      // Log the error details to help debug failed research requests.
       console.error("\n" + "!".repeat(80));
       console.error(`[ResearchQueryController] FAILED RESEARCH QUERY:`);
       console.error(`Service: ${parsed.service}`);
@@ -105,6 +88,7 @@ class ResearchQueryController {
       );
       console.error(`Message: ${parsed.message}`);
 
+      // Log additional error details when available.
       if (parsed.details) {
         console.error(
           `Details: `,
@@ -112,12 +96,14 @@ class ResearchQueryController {
         );
       }
 
+      // Log the stack trace for debugging unexpected errors.
       if (error instanceof Error && error.stack) {
         console.error(`   Stack trace:`, error.stack);
       }
 
       console.error("!".repeat(80) + "\n");
 
+      // Return a structured error response with execution and request identifiers.
       return failureResponse(res, parsed.message, parsed.statusCode, {
         service: parsed.service,
         node: parsed.node,
@@ -133,4 +119,5 @@ class ResearchQueryController {
   }
 }
 
+// Export a single controller instance for route registration.
 export const researchQueryController = new ResearchQueryController();
