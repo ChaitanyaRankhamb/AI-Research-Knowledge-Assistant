@@ -4,12 +4,13 @@ import type {
   ResearchPlanStep,
   ResearchStateType,
 } from "../research-state";
+import type { ResearchDocumentFile } from "../langchain/document-loader";
 
 export interface ResearchConditionContext {
   query: string | undefined;
   pastedText: string | undefined;
   pastedTextSizeBytes: number;
-  document: Express.Multer.File | undefined;
+  document: ResearchDocumentFile | undefined;
   conversationHistory: ChatMessage[];
   planApprovalStatus: PlanApprovalStatus;
   userPlanEdits: string | undefined;
