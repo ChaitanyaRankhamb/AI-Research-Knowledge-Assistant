@@ -1,3 +1,4 @@
+
 import express, { Request, Response, NextFunction } from "express";
 import cookieParser from "cookie-parser";
 import researchQueryRouter from "./modules/research-query/route";
@@ -6,7 +7,7 @@ import { failureResponse } from "./utils/api-response";
 import userRouter from "./modules/user/user.routes";
 import verifyRouter from "./modules/verify/verify.route";
 import checkUsernameRouter from "./modules/checkUsername/checkUsername.route";
-import { redisConnection } from "./config/redis.connection";
+import redisClient, { redisConnection } from "./config/redis.connection";
 import connectDB from "./config/mongo.connection";
 import cors from "cors";
 import passport from "./config/passport.config";
@@ -14,23 +15,23 @@ import { errorHandler } from "./middlewares/errorHandling.middleware";
 import { initializeMinio } from "./config/minio.config";
 import researchSessionNameRouter from "./modules/research-session-name/route";
 import researchSessionRouter from "./modules/research-session/research-session.route";
-
+import researchExecutionRouter from "./modules/research-execution/route";
+import { closeResearchWorkflowQueue } from "./queues/research-workflow.queue";
+import { closeSessionNamingQueue } from "./queues/session-naming.queue";
+import mongoose from "mongoose";
 
 const app = express();
 
-// connect the mongoDB database
+// Establish connections with all required external services before starting the server.
 await connectDB();
-
-// connect the redis client here
 await redisConnection();
-
-// Initialize Minio
 await initializeMinio();
 
-// connect the frontend with backend using cors middleware
+// Configure CORS to allow requests from the frontend with credentials (cookies).
 const frontendOrigin = process.env.FRONTEND_URL
   ? new URL(process.env.FRONTEND_URL).origin
   : undefined;
+
 const corsOptions = {
   origin: [
     "http://localhost:3000",
@@ -38,38 +39,43 @@ const corsOptions = {
     frontendOrigin,
   ].filter((origin): origin is string => Boolean(origin)),
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
-  credentials: true, // allow cookies/auth headers
+  credentials: true,
 };
 
-app.use(cors(corsOptions)); // connect with cors
+app.use(cors(corsOptions));
 
+// Log incoming requests for debugging and request monitoring.
 app.use((req, res, next) => {
   console.log("REQUEST RECEIVED:", req.method, req.url);
   next();
 });
 
+// Parse cookies, JSON payloads, and URL-encoded request bodies.
 app.use(cookieParser());
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
-app.use(express.json({ limit: "10mb" })); // to enable large text
-app.use(express.urlencoded({ extended: true, limit: "10mb" })); // to enable large text 
-app.use(passport.initialize()); // initialize the passport middleware
+// Initialize Passport for authentication strategies.
+app.use(passport.initialize());
 
-
+// Health-check endpoint to verify that the backend server is running.
 app.get("/", (req, res) => {
   res.send("Hello, from AI Research & Knowledge Assistant!");
 });
 
-// Routes
+// Register application routes.
 app.use("/auth", userRouter);
 app.use("/verify", verifyRouter);
 app.use("/check-username", checkUsernameRouter);
 app.use("/api", researchQueryRouter);
 app.use("/api", researchSessionNameRouter);
 app.use("/api/research-sessions", researchSessionRouter);
+app.use("/api/research-executions", researchExecutionRouter);
 
-// Global fallback error-handling middleware
+// Global error handler to standardize unexpected API errors.
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   const parsed = parseApiError(err, "ExpressGlobalErrorHandler");
+
   console.error("\n[Express Global Error Handler]:", {
     method: req.method,
     url: req.url,
@@ -87,23 +93,44 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   });
 });
 
-// use the error handling middleware
+// Handle application-specific errors that reach this middleware.
 app.use(errorHandler);
 
+// Start accepting incoming HTTP requests.
 const server = app.listen(8000, () => {
   console.log("Server is running on port 8000");
 });
 
-// Configure socket timeouts to prevent premature ECONNRESET / socket hang up during LLM synthesis
-server.setTimeout(300000); // 5 minutes
-server.keepAliveTimeout = 65000;
-server.headersTimeout = 66000;
+// Configure timeouts to support long-running LLM workflows and prevent premature connection closure.
+server.setTimeout(300000); // Maximum request timeout: 5 minutes.
+server.keepAliveTimeout = 65000; // Keep idle connections alive for 65 seconds.
+server.headersTimeout = 66000; // Allow 66 seconds to receive request headers.
 
-// Prevent asynchronous stream disconnects or unhandled rejections from crashing the process
+// Gracefully shut down the server and release external service connections.
+const shutdown = async () => {
+  server.close();
+
+  // Close background queues before disconnecting their dependencies.
+  await Promise.all([
+    closeResearchWorkflowQueue(),
+    closeSessionNamingQueue(),
+  ]);
+
+  // Close Redis and MongoDB connections.
+  if (redisClient.isOpen) await redisClient.quit();
+  await mongoose.disconnect();
+};
+
+// Handle termination signals from the operating system or container.
+process.once("SIGINT", () => void shutdown());
+process.once("SIGTERM", () => void shutdown());
+
+// Log unhandled promise rejections without silently ignoring them.
 process.on("unhandledRejection", (reason: unknown) => {
   console.error("[Process] Unhandled Promise Rejection:", reason);
 });
 
+// Log uncaught exceptions for debugging unexpected runtime errors.
 process.on("uncaughtException", (error: Error) => {
   console.error("[Process] Uncaught Exception:", error);
 });
