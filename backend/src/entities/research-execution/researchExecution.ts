@@ -18,6 +18,26 @@ export type ResearchExecutionStatus =
   | "failed"
   | "skipped";
 
+export type ResearchExecutionPhase = "plan" | "replan" | "execute";
+
+export interface ResearchExecutionInput {
+  query?: string;
+  pastedText?: string;
+  userPlanEdits?: string;
+  planApprovalStatus: "awaiting_approval" | "edit_requested" | "approved";
+  phase: ResearchExecutionPhase;
+  conversationHistory: {
+    role: "user" | "assistant" | "system";
+    content: string;
+  }[];
+  document?: {
+    objectName: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+  } | null;
+}
+
 export interface ResearchExecutionError {
   message: string;
   name?: string;
@@ -88,7 +108,9 @@ export interface ResearchExecution {
   requestId: string;
   sessionId: Types.ObjectId;
   planVersionId: Types.ObjectId | null;
+  input: ResearchExecutionInput;
   status: ResearchExecutionStatus;
+  retryCount: number;
   error?: ResearchExecutionError | null;
   events: ResearchExecutionEvent[];
   createdAt: Date;
