@@ -9,6 +9,13 @@ export type ResearchStatus =
   | "failed"
   | "cancelled";
 
+export type GeneratedNameStatus =
+  | "not_requested"
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed";
+
 /**
  * Domain entity representing a user's research chat session.
  * Encapsulates session state transitions, plan versions, and message counts.
@@ -29,6 +36,8 @@ export class ResearchSession {
     private updatedAt: Date = new Date(),
     private generatedName: string | null = null,
     private customTitle: string | null = null,
+    private generatedNameStatus: GeneratedNameStatus = "not_requested",
+    private generatedNameError: string | null = null,
   ) {}
 
   // ==========================================
@@ -49,6 +58,14 @@ export class ResearchSession {
 
   public getGeneratedName(): string | null {
     return this.generatedName;
+  }
+
+  public getGeneratedNameStatus(): GeneratedNameStatus {
+    return this.generatedNameStatus;
+  }
+
+  public getGeneratedNameError(): string | null {
+    return this.generatedNameError;
   }
 
   public getCustomTitle(): string | null {
@@ -115,6 +132,8 @@ export class ResearchSession {
       throw new Error("Generated session name cannot be empty");
     }
     this.generatedName = newName.trim();
+    this.generatedNameStatus = "completed";
+    this.generatedNameError = null;
     this.touch();
   }
 
@@ -196,6 +215,8 @@ export class ResearchSession {
       title: this.title,
       customTitle: this.customTitle,
       generatedName: this.generatedName,
+      generatedNameStatus: this.generatedNameStatus,
+      generatedNameError: this.generatedNameError,
       displayName: this.getDisplayName(),
       initialQuery: this.initialQuery,
       status: this.status,

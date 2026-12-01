@@ -1,9 +1,15 @@
-import { ResearchSession, ResearchStatus } from "./researchSession";
+import {
+  GeneratedNameStatus,
+  ResearchSession,
+  ResearchStatus,
+} from "./researchSession";
 
 export interface CreateResearchSessionData {
   userId: string;
   title: string;
   generatedName?: string | null;
+  generatedNameStatus?: GeneratedNameStatus;
+  generatedNameError?: string | null;
   customTitle?: string | null;
   initialQuery: string;
   status?: ResearchStatus;
