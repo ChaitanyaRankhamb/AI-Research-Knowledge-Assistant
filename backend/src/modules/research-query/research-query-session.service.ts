@@ -1,0 +1,182 @@
+
+import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
+import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
+import { runInTransaction } from "../../database/mongo/transaction";
+import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
+import type { ResearchSession } from "../../entities/research-session/researchSession";
+import type { ResearchDocumentFile } from "./langchain/document-loader";
+import { AppError } from "../../Error/appError";
+
+export interface ResolveResearchSessionOptions {
+  action?: "generate_plan" | "edit_plan" | "approve_plan" | "auto";
+  sessionId?: string;
+  executionId?: string;
+  executeInWorker?: boolean;
+}
+
+class ResearchQuerySessionService {
+  public async resolveSession(params: {
+    userId: string;
+    userMessageContent: string | undefined;
+    cleanQuery: string | undefined;
+    cleanPastedText: string | undefined;
+    document: ResearchDocumentFile | undefined;
+    isApprovalAction: boolean;
+    options: ResolveResearchSessionOptions | undefined;
+    existingRequestExecution: ResearchExecution | null;
+  }): Promise<ResearchSession> {
+    const {
+      userId,
+      userMessageContent,
+      cleanQuery,
+      cleanPastedText,
+      document,
+      isApprovalAction,
+      options,
+      existingRequestExecution,
+    } = params;
+
+    // Resolve the session ID from the request or existing execution.
+    const existingSessionId =
+      options?.sessionId ?? existingRequestExecution?.sessionId.toString();
+
+    // Background jobs must always have an existing session to operate on.
+    if (options?.executeInWorker && !options.sessionId) {
+      throw new AppError(
+        "A session ID is required to process a research job.",
+        500,
+      );
+    }
+
+    // Reuse the existing session when processing an existing execution.
+    if (
+      existingSessionId &&
+      (options?.executeInWorker || existingRequestExecution)
+    ) {
+      const existingSession =
+        await researchSessionRepository.findById(existingSessionId);
+
+      // Ensure the session exists and belongs to the requesting user.
+      if (
+        !existingSession ||
+        existingSession.getUserId().toString() !== userId
+      ) {
+        throw new AppError("Research session not found", 404);
+      }
+
+      return existingSession;
+    }
+
+    // Handle requests that explicitly target an existing session.
+    if (options?.sessionId) {
+      const existingSession = await researchSessionRepository.findById(
+        options.sessionId,
+      );
+
+      // Prevent users from accessing sessions they do not own.
+      if (
+        !existingSession ||
+        existingSession.getUserId().toString() !== userId
+      ) {
+        throw new AppError("Research session not found", 404);
+      }
+
+      // Persist the new user message only for a new request.
+      if (userMessageContent && !existingRequestExecution) {
+        const sessionId = existingSession.getId().toString();
+
+        // Atomically save the message and update the session metadata.
+        await runInTransaction(async (dbSession) => {
+          await researchMessageRepository.createMessage(
+            {
+              sessionId,
+              userId,
+              sequence: await researchMessageRepository.getNextSequence(
+                sessionId,
+                dbSession,
+              ),
+              role: "user",
+              content: userMessageContent,
+              executionId: options.executionId,
+            },
+            dbSession,
+          );
+
+          existingSession.incrementMessageCount();
+
+          // Update the session status when planning or editing a plan.
+          if (!isApprovalAction || options.action === "edit_plan") {
+            existingSession.updateStatus("planning");
+          }
+
+          await researchSessionRepository.updateSession(
+            existingSession,
+            dbSession,
+          );
+        });
+      }
+
+      return existingSession;
+    }
+
+    // Editing or approving a plan requires an existing session.
+    if (isApprovalAction) {
+      throw new AppError(
+        "A session ID is required to edit or approve a research plan.",
+        400,
+      );
+    }
+
+    // Generate the initial session message from the available input.
+    const initialMessage =
+      cleanQuery ||
+      cleanPastedText ||
+      (document ? `Uploaded document: ${document.originalname}` : "");
+
+    // Use the initial message to generate a readable session title.
+    const title = initialMessage.slice(0, 80) || "Research session";
+
+    // Atomically create the session and its initial user message.
+    return runInTransaction(async (dbSession) => {
+      const newSession = await researchSessionRepository.createSession(
+        {
+          userId,
+          title,
+          initialQuery: initialMessage || title,
+        },
+        dbSession,
+      );
+
+      // Save the initial user message if one was provided.
+      if (userMessageContent) {
+        const sessionId = newSession.getId().toString();
+
+        await researchMessageRepository.createMessage(
+          {
+            sessionId,
+            userId,
+            sequence: await researchMessageRepository.getNextSequence(
+              sessionId,
+              dbSession,
+            ),
+            role: "user",
+            content: userMessageContent,
+            executionId: options?.executionId,
+          },
+          dbSession,
+        );
+
+        // Update the message count and mark the session as planning.
+        newSession.incrementMessageCount();
+        newSession.updateStatus("planning");
+
+        await researchSessionRepository.updateSession(newSession, dbSession);
+      }
+
+      return newSession;
+    });
+  }
+}
+
+export const researchQuerySessionService =
+  new ResearchQuerySessionService();

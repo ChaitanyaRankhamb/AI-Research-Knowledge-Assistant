@@ -1,0 +1,226 @@
+
+import { DocumentLoader } from "./langchain/document-loader";
+import type { ResearchDocumentFile } from "./langchain/document-loader";
+import type {
+  ChatMessage,
+  PlanApprovalStatus,
+  ResearchPlanStep,
+} from "./research-state";
+import type {
+  ResearchConditionContext,
+  ResearchConditionHandler,
+} from "./conditions/condition-context";
+import handleQueryOnly from "./conditions/condition-1-query-only";
+import handleSmallDocument from "./conditions/condition-2-small-document";
+import handleSmallPastedText from "./conditions/condition-3-small-pasted-text";
+import handleLargeDocument from "./conditions/condition-4-large-document";
+import handleLargePastedText from "./conditions/condition-5-large-pasted-text";
+import handleDocumentAndPastedText from "./conditions/condition-6-document-and-pasted-text";
+import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
+import type { ResearchSession } from "../../entities/research-session/researchSession";
+import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
+import { AppError } from "../../Error/appError";
+import { researchQueryFormatService } from "./research-query-format.service";
+import { researchQueryPlanService } from "./research-query-plan.service";
+import { researchQueryResultService } from "./research-query-result.service";
+
+// Register handlers for different query and document input scenarios.
+const researchConditions: ResearchConditionHandler[] = [
+  handleQueryOnly,
+  handleSmallDocument,
+  handleSmallPastedText,
+  handleLargeDocument,
+  handleLargePastedText,
+  handleDocumentAndPastedText,
+];
+
+interface ExecuteResearchWorkerOptions {
+  userId: string;
+  query: string | undefined;
+  pastedText: string | undefined;
+  pastedTextSizeBytes: number;
+  document: ResearchDocumentFile | undefined;
+  conversationHistory: ChatMessage[];
+  planApprovalStatus: PlanApprovalStatus;
+  userPlanEdits: string | undefined;
+  executionResearchPlan: ResearchPlanStep[];
+  session: ResearchSession;
+  execution: ResearchExecution;
+  executeInWorker: boolean;
+}
+
+class ResearchQueryWorkerService {
+  public async execute(
+    options: ExecuteResearchWorkerOptions,
+  ): Promise<unknown> {
+    const {
+      userId,
+      query,
+      pastedText,
+      pastedTextSizeBytes,
+      document,
+      conversationHistory,
+      planApprovalStatus,
+      userPlanEdits,
+      executionResearchPlan,
+      session,
+      execution,
+      executeInWorker,
+    } = options;
+
+    const executionId = execution.executionId;
+
+    // Mark the execution as processing before starting the research workflow.
+    await researchExecutionRepository.setExecutionStatus(
+      executionId,
+      "processing",
+      null,
+    );
+
+    // Build the shared context consumed by all research condition handlers.
+    const context: ResearchConditionContext = {
+      query,
+      pastedText,
+      pastedTextSizeBytes,
+      document,
+      conversationHistory,
+      planApprovalStatus,
+      userPlanEdits,
+      researchPlan: executionResearchPlan,
+      executionId,
+      largeContentThresholdBytes:
+        DocumentLoader.LARGE_DOCUMENT_THRESHOLD_BYTES,
+
+      // Centralize response formatting and persistence for every condition.
+      formatResponse: async (
+        mode,
+        responseQuery,
+        graphResult,
+        approvalStatus,
+        extra,
+      ) => {
+        let planVersionId: string | undefined;
+
+        if (approvalStatus === "approved") {
+          // Validate that the approved research workflow produced an answer.
+          const answer = graphResult.finalAnswer?.trim();
+
+          if (!answer) {
+            throw new AppError(
+              "Research workflow completed without producing an answer.",
+              500,
+            );
+          }
+
+          // Skip remaining pending events before persisting the final result.
+          await researchExecutionRepository.skipPendingEvents(executionId);
+
+          // Save the assistant response and mark the execution as completed.
+          await researchQueryResultService.persistAssistantResponse(
+            session,
+            userId,
+            answer,
+            executionId,
+          );
+
+          // Retrieve the currently active approved plan version.
+          planVersionId = session.getActivePlanVersionId() ?? undefined;
+        } else {
+          // Reuse the existing plan version if it is already linked to execution.
+          const currentExecution =
+            await researchExecutionRepository.findByExecutionId(executionId);
+
+          if (currentExecution?.planVersionId) {
+            planVersionId = currentExecution.planVersionId.toString();
+          } else {
+            // Persist a new plan version when no existing version is linked.
+            const objective =
+              query || pastedText || session.getInitialQuery();
+
+            planVersionId =
+              await researchQueryPlanService.persistPlanVersion(
+                session,
+                objective,
+                graphResult.researchPlan || [],
+                executionId,
+                userPlanEdits,
+              );
+          }
+
+          // Skip irrelevant pending events based on the current approval action.
+          await researchExecutionRepository.skipPendingEvent(
+            executionId,
+            approvalStatus === "edit_requested"
+              ? "plannerNode"
+              : "replanNode",
+          );
+        }
+
+        // Return the formatted response with session and execution identifiers.
+        return {
+          ...researchQueryFormatService.formatResponse(
+            mode,
+            responseQuery,
+            graphResult,
+            approvalStatus,
+            extra,
+          ),
+          sessionId: session.getId().toString(),
+          planVersionId,
+          executionId,
+          requestId: execution.requestId,
+        };
+      },
+    };
+
+    try {
+      // Execute condition handlers until one handles the request.
+      for (const condition of researchConditions) {
+        const response = await condition(context);
+
+        if (response !== null) {
+          // Keep the execution pending when the plan still needs approval.
+          if (planApprovalStatus !== "approved") {
+            await researchExecutionRepository.setExecutionStatus(
+              executionId,
+              "pending",
+            );
+          }
+
+          return response;
+        }
+      }
+    } catch (error: unknown) {
+      // Mark failed HTTP executions while allowing worker failures to be handled
+      // by the background job retry mechanism.
+      if (
+        !executeInWorker &&
+        !(error instanceof AppError && error.statusCode === 409)
+      ) {
+        await researchExecutionRepository.setExecutionStatus(
+          executionId,
+          "failed",
+          {
+            message: error instanceof Error ? error.message : String(error),
+            name: error instanceof Error ? error.name : undefined,
+            occurredAt: new Date(),
+          },
+        );
+      }
+
+      throw error;
+    }
+
+    // Return a fallback response if no condition handler processes the request.
+    return {
+      message: "Request processed.",
+      planApprovalStatus,
+      sessionId: session.getId().toString(),
+      executionId,
+      requestId: execution.requestId,
+    };
+  }
+}
+
+export const researchQueryWorkerService =
+  new ResearchQueryWorkerService();
