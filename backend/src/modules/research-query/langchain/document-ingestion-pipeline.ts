@@ -1,5 +1,9 @@
 import { Document } from "@langchain/core/documents";
-import { documentLoader, type DocumentMetadata } from "./document-loader";
+import {
+  documentLoader,
+  type DocumentMetadata,
+  type ResearchDocumentFile,
+} from "./document-loader";
 import { textSplitterService, type ChunkMetadata } from "./text-splitter";
 import {
   embeddingService,
@@ -44,7 +48,7 @@ export class IngestionPipeline {
    * @returns IngestionPipelineResult summarizing the entire operation
    */
   public async run(
-    file: Express.Multer.File,
+    file: ResearchDocumentFile,
     documentId?: string,
   ): Promise<IngestionPipelineResult> {
     const docId = documentId || crypto.randomUUID();
@@ -150,7 +154,7 @@ export class IngestionPipeline {
    * Delegates to DocumentLoader to extract text from PDF, Word, or Text buffers.
    */
   public async documentLoaderService(
-    file: Express.Multer.File,
+    file: ResearchDocumentFile,
   ): Promise<Document<DocumentMetadata>[]> {
     console.log("[Ingestion Pipeline] -> Document Loader: Loading Document...");
     return await documentLoader.loadDocument(file);

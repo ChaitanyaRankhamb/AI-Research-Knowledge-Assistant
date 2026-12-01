@@ -12,6 +12,11 @@ export interface DocumentMetadata {
   [key: string]: unknown; // Allows chunking splitters to attach IDs without type conflicts
 }
 
+export type ResearchDocumentFile = Pick<
+  Express.Multer.File,
+  "originalname" | "mimetype" | "size" | "buffer"
+>;
+
 export class DocumentLoader {
   /**
    * Threshold for large documents: 2 MB (in bytes)
@@ -34,7 +39,7 @@ export class DocumentLoader {
    * @returns Array of LangChain Document instances
    */
   public async loadDocument(
-    file: Express.Multer.File,
+    file: ResearchDocumentFile,
   ): Promise<Document<DocumentMetadata>[]> {
     if (!file || !file.buffer) {
       throw new Error("No document buffer provided for loading.");
@@ -100,7 +105,7 @@ export class DocumentLoader {
    * @param file Express.Multer.File received from the upload middleware
    * @returns Formatted document text ready for LLM prompt context
    */
-  public async extractRawText(file: Express.Multer.File): Promise<string> {
+  public async extractRawText(file: ResearchDocumentFile): Promise<string> {
     console.log(
       `[Document Loader: Direct Mode] Extracting raw text from "${file.originalname}"...`,
     );
