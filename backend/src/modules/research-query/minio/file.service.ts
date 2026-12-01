@@ -1,8 +1,10 @@
+
 import dotenv from "dotenv";
 import { createHash } from "node:crypto";
 import { minioClient, BUCKET_NAME } from "../../../config/minio.config";
 import { UserId } from "../../../entities/user/userId";
 import { userRepository } from "../../../database/mongo/user/userModelRepo";
+import type { ResearchDocumentFile } from "../langchain/document-loader";
 
 dotenv.config();
 
@@ -24,11 +26,13 @@ export interface FileServiceResponse {
 }
 
 /**
- * Service class managing file interactions with MinIO object storage.
- * Follows class architecture and supports content-based deduplication before upload.
+ * Handles document storage and retrieval using MinIO.
+ * Supports user-specific storage and content-based deduplication.
  */
 export class FileService {
   private readonly client = minioClient;
+
+  // Load the configured MinIO bucket or fail during initialization.
   private readonly bucketName: string =
     BUCKET_NAME ??
     (() => {
@@ -36,18 +40,15 @@ export class FileService {
         "MINIO_BUCKET_NAME is not defined in the environment variables.",
       );
     })();
-  /**
-   * Computes SHA-256 hash of a file buffer to uniquely identify its content.
-   */
+
+  // Generate a SHA-256 hash to identify files by their content.
   public computeFileHash(buffer: Buffer): string {
     const hash = createHash("sha256");
     hash.update(buffer);
     return hash.digest("hex");
   }
 
-  /**
-   * Checks whether an object with a specific key exists in the MinIO bucket.
-   */
+  // Check whether a specific object already exists in MinIO.
   public async checkObjectExists(
     bucket: string,
     objectName: string,
@@ -60,10 +61,7 @@ export class FileService {
     }
   }
 
-  /**
-   * Checks if an identical file (by hash) has already been stored for this user in MinIO.
-   * Scans objects under the user's namespace prefix to verify deduplication.
-   */
+  // Find an existing file with the same hash inside the user's storage namespace.
   public async findExistingFileByHash(
     bucket: string,
     userIdStr: string,
@@ -75,12 +73,14 @@ export class FileService {
 
       let foundObjectName: string | null = null;
 
+      // Capture the matching object name from the MinIO listing stream.
       stream.on("data", (obj) => {
         if (obj && obj.name) {
           foundObjectName = obj.name;
         }
       });
 
+      // Return null if MinIO fails to list the objects.
       stream.on("error", (err) => {
         console.warn(
           `[FileService] Warning listing objects for prefix ${prefix}:`,
@@ -89,27 +89,22 @@ export class FileService {
         resolve(null);
       });
 
+      // Return the discovered object after listing completes.
       stream.on("end", () => {
         resolve(foundObjectName);
       });
     });
   }
 
-  /**
-   * Uploads an uploaded document to MinIO cloud storage.
-   * If the document already exists in the bucket (verified via content hash),
-   * the upload is skipped to save bandwidth and storage.
-   *
-   * @param userId - ID of the user uploading the document
-   * @param document - Express Multer file in memory
-   * @returns FileServiceResponse containing upload status and object metadata
-   */
+  // Upload a document to MinIO with user-specific content deduplication.
   public async uploadDocument(
     userId: UserId | string,
-    document: Express.Multer.File,
+    document: ResearchDocumentFile,
   ): Promise<FileServiceResponse> {
     try {
+      // Verify that the uploading user exists.
       const user = await userRepository.findUserById(userId.toString());
+
       if (!user) {
         return {
           success: false,
@@ -117,7 +112,7 @@ export class FileService {
         };
       }
 
-      // 1. Validate file presence and buffer
+      // Reject missing documents or empty file buffers.
       if (!document || !document.buffer || document.buffer.length === 0) {
         return {
           success: false,
@@ -129,8 +124,9 @@ export class FileService {
         typeof userId === "string" ? userId : userId.toString();
       const originalName = document.originalname || "document";
 
-      // 2. Generate SHA-256 hash for deduplication
+      // Calculate the content hash to identify duplicate files.
       const fileHash = this.computeFileHash(document.buffer);
+
       if (!fileHash || fileHash.length !== 64) {
         return {
           success: false,
@@ -138,11 +134,11 @@ export class FileService {
         };
       }
 
-      // Sanitize filename to prevent directory traversal or invalid S3 characters
+      // Sanitize the filename and create a user-specific MinIO object key.
       const sanitizedName = originalName.replace(/[^a-zA-Z0-9._-]/g, "_");
       const targetObjectName = `${userIdStr}/${fileHash}_${sanitizedName}`;
 
-      // 3. Check if exact target object exists in MinIO bucket
+      // Check whether the exact object already exists.
       const exactExists = await this.checkObjectExists(
         this.bucketName,
         targetObjectName,
@@ -153,6 +149,7 @@ export class FileService {
           `[FileService] Document '${originalName}' (hash: ${fileHash}) already exists at '${targetObjectName}'. Skipping MinIO upload.`,
         );
 
+        // Reuse the existing object instead of uploading it again.
         return {
           success: true,
           message: "Document already exists in MinIO storage. Upload skipped.",
@@ -169,7 +166,7 @@ export class FileService {
         };
       }
 
-      // 4. Check if any file with the same content hash exists for this user (deduplication)
+      // Check for identical content uploaded under a different filename.
       const existingHashObject = await this.findExistingFileByHash(
         this.bucketName,
         userIdStr,
@@ -181,6 +178,7 @@ export class FileService {
           `[FileService] Identical document content (hash: ${fileHash}) already exists at '${existingHashObject}'. Skipping MinIO upload.`,
         );
 
+        // Return the existing object reference to avoid duplicate storage.
         return {
           success: true,
           message:
@@ -198,7 +196,7 @@ export class FileService {
         };
       }
 
-      // 5. Upload document buffer to MinIO bucket
+      // Upload the file buffer along with its metadata to MinIO.
       await this.client.putObject(
         this.bucketName,
         targetObjectName,
@@ -217,6 +215,7 @@ export class FileService {
         `[FileService] Successfully uploaded document '${originalName}' to MinIO at '${targetObjectName}'.`,
       );
 
+      // Return the uploaded object's reference and metadata.
       return {
         success: true,
         message: "Document uploaded to MinIO storage successfully.",
@@ -232,8 +231,10 @@ export class FileService {
         },
       };
     } catch (err: unknown) {
+      // Convert unexpected MinIO or database errors into a consistent response.
       const errorMessage =
         err instanceof Error ? err.message : String(err);
+
       console.error(
         `[FileService] Error uploading document to MinIO:`,
         errorMessage,
@@ -246,16 +247,28 @@ export class FileService {
     }
   }
 
-  /**
-   * Retrieves a readable stream for a document stored in MinIO.
-   */
+  // Retrieve a readable stream for processing a stored document.
   public async getDocumentStream(objectName: string) {
+    if (typeof objectName !== "string" || !objectName.trim()) {
+      throw new Error("A non-empty MinIO object name is required.");
+    }
+
     return this.client.getObject(this.bucketName, objectName);
   }
 
-  /**
-   * Deletes a document from MinIO.
-   */
+  // Read the complete MinIO stream and combine its chunks into one buffer.
+  public async getDocumentBuffer(objectName: string): Promise<Buffer> {
+    const stream = await this.getDocumentStream(objectName);
+    const chunks: Buffer[] = [];
+
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+
+    return Buffer.concat(chunks);
+  }
+
+  // Delete a stored document from the configured MinIO bucket.
   public async deleteDocument(objectName: string): Promise<boolean> {
     try {
       await this.client.removeObject(this.bucketName, objectName);
@@ -267,5 +280,5 @@ export class FileService {
   }
 }
 
-// Export singleton instance conforming to project patterns
+// Export a shared FileService instance across the application.
 export const fileService = new FileService();
