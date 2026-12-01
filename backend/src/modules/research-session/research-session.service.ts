@@ -2,6 +2,7 @@ import { researchMessageRepository } from "../../database/mongo/research-message
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
+import { removeSessionNamingJob } from "../../queues/session-naming.queue";
 import { runInTransaction } from "../../database/mongo/transaction";
 import { AppError } from "../../Error/appError";
 
@@ -21,6 +22,8 @@ class ResearchSessionService {
         id: session.getId().toString(),
         title: session.getTitle(),
         displayName: session.getDisplayName(),
+        generatedNameStatus: session.getGeneratedNameStatus(),
+        generatedNameError: session.getGeneratedNameError(),
         status: session.getStatus(),
         messageCount: session.getMessageCount(),
         createdAt: session.getCreatedAt(),
@@ -46,6 +49,8 @@ class ResearchSessionService {
         id: session.getId().toString(),
         title: session.getTitle(),
         displayName: session.getDisplayName(),
+        generatedNameStatus: session.getGeneratedNameStatus(),
+        generatedNameError: session.getGeneratedNameError(),
         status: session.getStatus(),
         messageCount: session.getMessageCount(),
         createdAt: session.getCreatedAt(),
@@ -56,6 +61,7 @@ class ResearchSessionService {
         sequence: message.getSequence(),
         role: message.getRole(),
         content: message.getContent(),
+        executionId: message.getExecutionId() ?? null,
         planVersionId: message.planVersionId ?? null,
         sources: message.getSources(),
         createdAt: message.getCreatedAt(),
@@ -92,6 +98,8 @@ class ResearchSessionService {
       id: updatedSession.getId().toString(),
       title: updatedSession.getTitle(),
       displayName: updatedSession.getDisplayName(),
+      generatedNameStatus: updatedSession.getGeneratedNameStatus(),
+      generatedNameError: updatedSession.getGeneratedNameError(),
       status: updatedSession.getStatus(),
       messageCount: updatedSession.getMessageCount(),
       createdAt: updatedSession.getCreatedAt(),
@@ -112,6 +120,20 @@ class ResearchSessionService {
         throw new AppError("Research session not found", 404);
       }
     });
+
+    try {
+      const removed = await removeSessionNamingJob(sessionId);
+      if (!removed) {
+        console.warn(
+          `[ResearchSessionService] Naming job for deleted session "${sessionId}" is already active.`,
+        );
+      }
+    } catch (error: unknown) {
+      console.error(
+        `[ResearchSessionService] Failed to remove naming job for deleted session "${sessionId}":`,
+        error,
+      );
+    }
   }
 
   private async getOwnedSession(userId: string, sessionId: string) {
