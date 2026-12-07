@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 export const RESEARCH_EXECUTION_EVENT_NAMES = [
   "plannerNode",
   "replanNode",
+  "ingestionNode",
   "retrievalNode",
   "executeConcurrentResearchStepsNode",
   "generateAnswerNode",
