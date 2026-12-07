@@ -49,7 +49,7 @@ export class VectorStoreRepository {
     if (this.isCollectionInitialized) return;
 
     try {
-      const exists = await this.client.collectionExists(this.collectionName);
+      const { exists } = await this.client.collectionExists(this.collectionName);
 
       if (!exists) {
         console.log(
