@@ -1,10 +1,11 @@
-import { ingestionPipeline } from "../langchain/document-ingestion-pipeline";
+import { randomUUID } from "node:crypto";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleLargeDocument: ResearchConditionHandler = async ({
   query,
   document,
+  documentStoragePath,
   conversationHistory,
   planApprovalStatus,
   userPlanEdits,
@@ -16,26 +17,22 @@ const handleLargeDocument: ResearchConditionHandler = async ({
   if (!document || document.size < largeContentThresholdBytes) return null;
 
   console.log(
-    `Condition 4: Large document (${(document.size / (1024 * 1024)).toFixed(2)} MB) -> Running Ingestion Pipeline then LangGraph RAG (${planApprovalStatus})...`,
+    `Condition 4: Large document (${(document.size / (1024 * 1024)).toFixed(2)} MB) -> Running LangGraph RAG with ingestionNode (${planApprovalStatus})...`,
   );
 
-  const ingestionResult = await ingestionPipeline.run(document);
-  if (ingestionResult.status === "failed") {
-    throw new Error(
-      `Ingestion pipeline failed: ${ingestionResult.error || "Unknown error"}`,
-    );
-  }
-
+  const initialDocId = randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",
     documentMode: "ingest",
     document: {
-      documentId: ingestionResult.documentId,
-      fileName: ingestionResult.fileName,
-      mimeType: ingestionResult.mimeType,
-      sizeBytes: ingestionResult.fileSize,
+      documentId: initialDocId,
+      fileName: document.originalname,
+      mimeType: document.mimetype,
+      sizeBytes: document.size,
+      ...(documentStoragePath ? { storagePath: documentStoragePath } : {}),
     },
-    ingestionStatus: "completed",
+    rawDocument: document,
+    ingestionStatus: "pending",
     conversationHistory,
     planApprovalStatus,
     userPlanEdits,
@@ -49,12 +46,12 @@ const handleLargeDocument: ResearchConditionHandler = async ({
     graphResult,
     planApprovalStatus,
     {
-      documentId: ingestionResult.documentId,
-      fileName: ingestionResult.fileName,
-      fileSize: ingestionResult.fileSize,
-      mimeType: ingestionResult.mimeType,
-      totalLoadedDocs: ingestionResult.totalLoadedDocs,
-      totalChunks: ingestionResult.totalChunks,
+      documentId: graphResult.document?.documentId || initialDocId,
+      fileName: document.originalname,
+      fileSize: document.size,
+      mimeType: document.mimetype,
+      totalLoadedDocs: graphResult.ingestionStats?.totalLoadedDocs ?? 0,
+      totalChunks: graphResult.ingestionStats?.totalChunks ?? 0,
       retrievedChunksCount: graphResult.retrievedChunks?.length || 0,
     },
   );

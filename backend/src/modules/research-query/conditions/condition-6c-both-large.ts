@@ -1,8 +1,4 @@
-import { Document } from "@langchain/core/documents";
-import { ingestionPipeline } from "../langchain/document-ingestion-pipeline";
-import { embeddingService } from "../langchain/embedding.service";
-import { textSplitterService } from "../langchain/text-splitter";
-import { vectorStoreService } from "../langchain/vector-store/vector-store.service";
+import { randomUUID } from "node:crypto";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -11,6 +7,7 @@ const handleBothLarge: ResearchConditionHandler = async ({
   pastedText,
   pastedTextSizeBytes,
   document,
+  documentStoragePath,
   conversationHistory,
   planApprovalStatus,
   userPlanEdits,
@@ -28,40 +25,21 @@ const handleBothLarge: ResearchConditionHandler = async ({
     return null;
   }
 
-  const ingestionResult = await ingestionPipeline.run(document);
-  if (ingestionResult.status === "failed") {
-    throw new Error(
-      `Ingestion pipeline failed for ${document.originalname}: ${ingestionResult.error || "Unknown error"}`,
-    );
-  }
-
-  const virtualDoc = new Document({
-    pageContent: pastedText,
-    metadata: {
-      source: "pasted-content",
-      fileName: "Pasted Research Text",
-      fileSize: pastedTextSizeBytes,
-      mimeType: "text/plain",
-    },
-  });
-  const pastedChunks = await textSplitterService.splitDocuments([virtualDoc]);
-  const embeddedPastedChunks =
-    await embeddingService.embedDocuments(pastedChunks);
-  await vectorStoreService.storeChunks(
-    ingestionResult.documentId,
-    embeddedPastedChunks,
-  );
-
+  const initialDocId = randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",
     documentMode: "ingest",
     document: {
-      documentId: ingestionResult.documentId,
-      fileName: `${ingestionResult.fileName} + Pasted Text`,
+      documentId: initialDocId,
+      fileName: `${document.originalname} + Pasted Text`,
       mimeType: "multipart/mixed",
-      sizeBytes: ingestionResult.fileSize + pastedTextSizeBytes,
+      sizeBytes: document.size + pastedTextSizeBytes,
+      ...(documentStoragePath ? { storagePath: documentStoragePath } : {}),
     },
-    ingestionStatus: "completed",
+    rawDocument: document,
+    pastedText,
+    pastedTextSizeBytes,
+    ingestionStatus: "pending",
     conversationHistory,
     planApprovalStatus,
     userPlanEdits,
@@ -75,10 +53,10 @@ const handleBothLarge: ResearchConditionHandler = async ({
     graphResult,
     planApprovalStatus,
     {
-      documentId: ingestionResult.documentId,
-      documentFile: ingestionResult.fileName,
-      totalDocumentChunks: ingestionResult.totalChunks,
-      totalPastedChunks: pastedChunks.length,
+      documentId: graphResult.document?.documentId || initialDocId,
+      documentFile: document.originalname,
+      totalDocumentChunks: graphResult.ingestionStats?.totalChunks ?? 0,
+      totalPastedChunks: graphResult.ingestionStats?.totalPastedChunks ?? 0,
       retrievedChunksCount: graphResult.retrievedChunks?.length || 0,
     },
   );

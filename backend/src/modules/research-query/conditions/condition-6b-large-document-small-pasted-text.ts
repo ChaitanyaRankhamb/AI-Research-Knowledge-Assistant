@@ -1,4 +1,4 @@
-import { ingestionPipeline } from "../langchain/document-ingestion-pipeline";
+import { randomUUID } from "node:crypto";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -8,6 +8,7 @@ const handleLargeDocumentSmallPastedText: ResearchConditionHandler =
     pastedText,
     pastedTextSizeBytes,
     document,
+    documentStoragePath,
     conversationHistory,
     planApprovalStatus,
     userPlanEdits,
@@ -25,26 +26,23 @@ const handleLargeDocumentSmallPastedText: ResearchConditionHandler =
       return null;
     }
 
-    const ingestionResult = await ingestionPipeline.run(document);
-    if (ingestionResult.status === "failed") {
-      throw new Error(
-        `Ingestion pipeline failed for ${document.originalname}: ${ingestionResult.error || "Unknown error"}`,
-      );
-    }
-
+    const initialDocId = randomUUID();
     const augmentedQuery = query
       ? `${query}\n\nContext Notes:\n${pastedText}`
       : pastedText;
+
     const graphResult = await researchGraphWorkflow.run({
       query: augmentedQuery,
       documentMode: "ingest",
       document: {
-        documentId: ingestionResult.documentId,
-        fileName: ingestionResult.fileName,
-        mimeType: ingestionResult.mimeType,
-        sizeBytes: ingestionResult.fileSize,
+        documentId: initialDocId,
+        fileName: document.originalname,
+        mimeType: document.mimetype,
+        sizeBytes: document.size,
+        ...(documentStoragePath ? { storagePath: documentStoragePath } : {}),
       },
-      ingestionStatus: "completed",
+      rawDocument: document,
+      ingestionStatus: "pending",
       conversationHistory,
       planApprovalStatus,
       userPlanEdits,
@@ -58,10 +56,10 @@ const handleLargeDocumentSmallPastedText: ResearchConditionHandler =
       graphResult,
       planApprovalStatus,
       {
-        documentId: ingestionResult.documentId,
-        documentFile: ingestionResult.fileName,
+        documentId: graphResult.document?.documentId || initialDocId,
+        documentFile: document.originalname,
         pastedTextBytes: pastedTextSizeBytes,
-        totalChunks: ingestionResult.totalChunks,
+        totalChunks: graphResult.ingestionStats?.totalChunks ?? 0,
         retrievedChunksCount: graphResult.retrievedChunks?.length || 0,
       },
     );

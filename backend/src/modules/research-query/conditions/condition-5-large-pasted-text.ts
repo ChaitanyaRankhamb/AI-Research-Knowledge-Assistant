@@ -1,7 +1,4 @@
-import { Document } from "@langchain/core/documents";
-import { embeddingService } from "../langchain/embedding.service";
-import { textSplitterService } from "../langchain/text-splitter";
-import { vectorStoreService } from "../langchain/vector-store/vector-store.service";
+import { randomUUID } from "node:crypto";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -27,24 +24,10 @@ const handleLargePastedText: ResearchConditionHandler = async ({
   }
 
   console.log(
-    `Condition 5: Large pasted text (${(pastedTextSizeBytes / (1024 * 1024)).toFixed(2)} MB) -> Ingesting Virtual Document and running LangGraph RAG (${planApprovalStatus})...`,
+    `Condition 5: Large pasted text (${(pastedTextSizeBytes / (1024 * 1024)).toFixed(2)} MB) -> Running LangGraph RAG with ingestionNode (${planApprovalStatus})...`,
   );
 
-  const docId = crypto.randomUUID();
-  const virtualDoc = new Document({
-    pageContent: pastedText,
-    metadata: {
-      source: "pasted-content",
-      fileName: "Pasted Text",
-      fileSize: pastedTextSizeBytes,
-      mimeType: "text/plain",
-    },
-  });
-
-  const chunks = await textSplitterService.splitDocuments([virtualDoc]);
-  const embeddedChunks = await embeddingService.embedDocuments(chunks);
-  await vectorStoreService.storeChunks(docId, embeddedChunks);
-
+  const docId = randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",
     documentMode: "ingest",
@@ -54,7 +37,9 @@ const handleLargePastedText: ResearchConditionHandler = async ({
       mimeType: "text/plain",
       sizeBytes: pastedTextSizeBytes,
     },
-    ingestionStatus: "completed",
+    pastedText,
+    pastedTextSizeBytes,
+    ingestionStatus: "pending",
     conversationHistory,
     planApprovalStatus,
     userPlanEdits,
@@ -68,9 +53,9 @@ const handleLargePastedText: ResearchConditionHandler = async ({
     graphResult,
     planApprovalStatus,
     {
-      documentId: docId,
+      documentId: graphResult.document?.documentId || docId,
       textSizeBytes: pastedTextSizeBytes,
-      totalChunks: chunks.length,
+      totalChunks: graphResult.ingestionStats?.totalChunks ?? 0,
       retrievedChunksCount: graphResult.retrievedChunks?.length || 0,
     },
   );

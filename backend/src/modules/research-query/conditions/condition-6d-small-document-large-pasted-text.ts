@@ -1,8 +1,5 @@
-import { Document } from "@langchain/core/documents";
+import { randomUUID } from "node:crypto";
 import { documentLoader } from "../langchain/document-loader";
-import { embeddingService } from "../langchain/embedding.service";
-import { textSplitterService } from "../langchain/text-splitter";
-import { vectorStoreService } from "../langchain/vector-store/vector-store.service";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -30,30 +27,7 @@ const handleSmallDocumentLargePastedText: ResearchConditionHandler =
     }
 
     const extractedDocText = await documentLoader.extractRawText(document);
-    const pastedDocId = crypto.randomUUID();
-    const virtualDoc = new Document({
-      pageContent: pastedText,
-      metadata: {
-        source: "pasted-content",
-        fileName: "Pasted Research Text",
-        fileSize: pastedTextSizeBytes,
-        mimeType: "text/plain",
-      },
-    });
-    const chunks = await textSplitterService.splitDocuments([virtualDoc]);
-    const embeddedChunks = await embeddingService.embedDocuments(chunks);
-    await vectorStoreService.storeChunks(pastedDocId, embeddedChunks);
-
-    const searchQuery = query
-      ? `${query} ${extractedDocText.slice(0, 300)}`
-      : extractedDocText.slice(0, 500);
-    const matches = await vectorStoreService.searchSimilar(searchQuery, 5, {
-      documentId: pastedDocId,
-    });
-    const retrievedChunks = matches.map(
-      (match, index) =>
-        `[Evidence #${index + 1}, Pasted Text Excerpt]:\n${match.pageContent}`,
-    );
+    const pastedDocId = randomUUID();
 
     const graphResult = await researchGraphWorkflow.run({
       query: query || "",
@@ -65,8 +39,9 @@ const handleSmallDocumentLargePastedText: ResearchConditionHandler =
         sizeBytes: pastedTextSizeBytes,
         content: `=== DOCUMENT CONTEXT (${document.originalname}) ===\n${extractedDocText}`,
       },
-      retrievedChunks,
-      ingestionStatus: "completed",
+      pastedText,
+      pastedTextSizeBytes,
+      ingestionStatus: "pending",
       conversationHistory,
       planApprovalStatus,
       userPlanEdits,
@@ -80,10 +55,10 @@ const handleSmallDocumentLargePastedText: ResearchConditionHandler =
       graphResult,
       planApprovalStatus,
       {
-        pastedTextId: pastedDocId,
+        pastedTextId: graphResult.document?.documentId || pastedDocId,
         documentFile: document.originalname,
-        totalChunks: chunks.length,
-        retrievedChunksCount: retrievedChunks.length,
+        totalChunks: graphResult.ingestionStats?.totalChunks ?? 0,
+        retrievedChunksCount: graphResult.retrievedChunks?.length || 0,
       },
     );
   };

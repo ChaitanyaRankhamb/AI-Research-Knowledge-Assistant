@@ -11,6 +11,7 @@ export interface ResearchConditionContext {
   pastedText: string | undefined;
   pastedTextSizeBytes: number;
   document: ResearchDocumentFile | undefined;
+  documentStoragePath?: string;
   conversationHistory: ChatMessage[];
   planApprovalStatus: PlanApprovalStatus;
   userPlanEdits: string | undefined;
