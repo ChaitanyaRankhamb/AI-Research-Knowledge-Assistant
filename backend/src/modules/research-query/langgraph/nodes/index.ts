@@ -12,6 +12,7 @@ import {
   executeResearchStepNode,
 } from "./execute-research-step.node.js";
 import { prepareResearchStepNode } from "./prepare-research-step.node.js";
+import { ingestionNode } from "./ingestion.node.js";
 import { retrievalNode } from "./retrieval.node.js";
 import { routeByDocumentMode } from "./route-by-document-mode";
 import { routeAfterResearchStep } from "./route-after-research-step";
@@ -50,6 +51,10 @@ export class ResearchGraphNodes {
     return routeAfterResearchStep(state);
   }
 
+  public ingestionNode(state: ResearchStateType) {
+    return ingestionNode(state);
+  }
+
   public retrievalNode(state: ResearchStateType) {
     return retrievalNode(state, this.vectorStore);
   }
@@ -64,6 +69,7 @@ export const researchGraphNodes = new ResearchGraphNodes();
 export {
   plannerNode,
   replanNode,
+  ingestionNode,
   retrievalNode,
   executeConcurrentResearchStepsNode,
   executeResearchStepNode,

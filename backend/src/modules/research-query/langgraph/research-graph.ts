@@ -41,20 +41,28 @@ export class ResearchGraphWorkflow {
   /**
    * Router evaluating where the workflow should begin:
    * 1. If edit_requested -> replanNode
-   * 2. If approved -> route by document mode to retrieval or concurrent step execution
+   * 2. If approved -> route by document mode to ingestion/retrieval or concurrent step execution
    * 3. Otherwise -> plannerNode (generates initial plan)
    */
   private routeEntry(
     state: ResearchStateType,
-  ): "plannerNode" | "replanNode" | "retrievalNode" | "executeConcurrentResearchStepsNode" {
+  ):
+    | "plannerNode"
+    | "replanNode"
+    | "ingestionNode"
+    | "retrievalNode"
+    | "executeConcurrentResearchStepsNode" {
     if (state.planApprovalStatus === "edit_requested") {
-      return "replanNode"; 
+      return "replanNode";
     }
 
     if (state.planApprovalStatus === "approved") {
-      return this.nodes.routeByDocumentMode(state) === "retrievalNode"
-        ? "retrievalNode"
-        : "executeConcurrentResearchStepsNode";
+      if (this.nodes.routeByDocumentMode(state) === "retrievalNode") {
+        return state.ingestionStatus === "completed"
+          ? "retrievalNode"
+          : "ingestionNode";
+      }
+      return "executeConcurrentResearchStepsNode";
     }
 
     return "plannerNode";
@@ -82,6 +90,11 @@ export class ResearchGraphWorkflow {
           this.nodes.replanNode(state),
         ),
       )
+      .addNode("ingestionNode", (state) =>
+        this.runTrackedNode("ingestionNode", state, () =>
+          this.nodes.ingestionNode(state),
+        ),
+      )
       .addNode("retrievalNode", (state) =>
         this.runTrackedNode("retrievalNode", state, () =>
           this.nodes.retrievalNode(state),
@@ -107,6 +120,7 @@ export class ResearchGraphWorkflow {
         {
           plannerNode: "plannerNode",
           replanNode: "replanNode",
+          ingestionNode: "ingestionNode",
           retrievalNode: "retrievalNode",
           executeConcurrentResearchStepsNode: "executeConcurrentResearchStepsNode",
         },
@@ -117,6 +131,8 @@ export class ResearchGraphWorkflow {
       .addEdge("replanNode", END)
 
       // Execution Pipeline when plan is approved
+      // move to retrievalNode after ingestionNode
+      .addEdge("ingestionNode", "retrievalNode")
       // move to executeConcurrentResearchStepsNode after retrievalNode
       .addEdge("retrievalNode", "executeConcurrentResearchStepsNode")
       // move to generateAnswerNode after executeConcurrentResearchStepsNode

@@ -14,10 +14,15 @@ export async function retrievalNode(
     `[LangGraph Node: retrievalNode] Retrieving relevant chunks for query: "${state.query}" (documentId: ${documentId || "global"})...`,
   );
 
+  const searchQuery =
+    state.query?.trim() ||
+    state.document?.content?.slice(0, 500) ||
+    state.document?.fileName ||
+    "Analyze the supplied document.";
   const filter = documentId ? { documentId } : undefined;
   let matches;
   try {
-    matches = await vectorStore.searchSimilar(state.query, 5, filter);
+    matches = await vectorStore.searchSimilar(searchQuery, 5, filter);
   } catch (error: unknown) {
     const formatted = logWorkflowError("retrievalNode", error, {
       query: state.query,
