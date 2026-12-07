@@ -1,5 +1,6 @@
 import { Annotation, StateSchema } from "@langchain/langgraph";
 import * as z from "zod";
+import type { ResearchDocumentFile } from "./langchain/document-loader";
 
 export const StepStatusSchema = z.enum([
   "pending",
@@ -115,6 +116,12 @@ const DocumentSchema = z.object({
   content: z.string().optional(),
 });
 
+export interface IngestionStats {
+  totalLoadedDocs?: number;
+  totalChunks?: number;
+  totalPastedChunks?: number;
+}
+
 // define state scheme and store it into ResearchState
 export const ResearchState = Annotation.Root({
   // Required for every request
@@ -122,14 +129,18 @@ export const ResearchState = Annotation.Root({
   executionId: Annotation<string | undefined>(),
   executionWorkerId: Annotation<string | undefined>(),
 
-  // Optional uploaded document
+  // Optional uploaded document and pasted text
   document: Annotation<z.infer<typeof DocumentSchema> | null>(),
+  rawDocument: Annotation<ResearchDocumentFile | null | undefined>(),
+  pastedText: Annotation<string | undefined>(),
+  pastedTextSizeBytes: Annotation<number | undefined>(),
 
   documentMode: Annotation<"none" | "direct" | "ingest">(),
 
   ingestionStatus: Annotation<
     "not_required" | "pending" | "completed" | "failed"
   >(),
+  ingestionStats: Annotation<IngestionStats | undefined>(),
 
   vectorStoreRef: Annotation<string | undefined>(),
 
