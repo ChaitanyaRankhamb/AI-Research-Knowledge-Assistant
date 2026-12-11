@@ -24,17 +24,28 @@ export interface CreateResearchExecutionData {
 }
 
 export class MongoResearchExecutionRepository {
-  async findByExecutionId(executionId: string): Promise<IResearchExecution | null> {
-    return ResearchExecutionModel.findOne({ executionId }).exec();
+  async findByExecutionId(
+    executionId: string,
+    session?: ClientSession,
+  ): Promise<IResearchExecution | null> {
+    return ResearchExecutionModel.findOne({ executionId })
+      .session(session ?? null)
+      .exec();
   }
 
-  async findByRequestId(requestId: string): Promise<IResearchExecution | null> {
-    return ResearchExecutionModel.findOne({ requestId }).exec();
+  async findByRequestId(
+    requestId: string,
+    session?: ClientSession,
+  ): Promise<IResearchExecution | null> {
+    return ResearchExecutionModel.findOne({ requestId })
+      .session(session ?? null)
+      .exec();
   }
 
   async findBySessionAndPlanVersion(
     sessionId: string,
     planVersionId: string,
+    session?: ClientSession,
   ): Promise<IResearchExecution | null> {
     if (!Types.ObjectId.isValid(sessionId) || !Types.ObjectId.isValid(planVersionId)) {
       return null;
@@ -43,11 +54,14 @@ export class MongoResearchExecutionRepository {
     return ResearchExecutionModel.findOne({
       sessionId: new Types.ObjectId(sessionId),
       planVersionId: new Types.ObjectId(planVersionId),
-    }).exec();
+    })
+      .session(session ?? null)
+      .exec();
   }
 
   async createOrFind(
     data: CreateResearchExecutionData,
+    session?: ClientSession,
   ): Promise<IResearchExecution> {
     if (!Types.ObjectId.isValid(data.sessionId)) {
       throw new Error("Cannot create research execution for an invalid session ID.");
@@ -78,6 +92,7 @@ export class MongoResearchExecutionRepository {
           returnDocument: "after",
           upsert: true,
           setDefaultsOnInsert: true,
+          session,
         },
       ).exec();
     } catch (error: unknown) {
@@ -87,7 +102,7 @@ export class MongoResearchExecutionRepository {
         "code" in error &&
         error.code === 11000
       ) {
-        execution = await this.findByRequestId(data.requestId);
+        execution = await this.findByRequestId(data.requestId, session);
         if (!execution) throw error;
       } else {
         throw error;
@@ -123,11 +138,12 @@ export class MongoResearchExecutionRepository {
   async updateInput(
     executionId: string,
     input: ResearchExecutionInput,
+    session?: ClientSession,
   ): Promise<void> {
     const result = await ResearchExecutionModel.updateOne(
       { executionId },
       { $set: { input } },
-      { runValidators: true },
+      { runValidators: true, session },
     ).exec();
     this.requireMatched(result.matchedCount, executionId);
   }
@@ -147,6 +163,21 @@ export class MongoResearchExecutionRepository {
       );
     }
     return execution.retryCount;
+  }
+
+  async findExecutionIdsBySessionId(
+    sessionId: string,
+    session?: ClientSession,
+  ): Promise<string[]> {
+    if (!Types.ObjectId.isValid(sessionId)) return [];
+    const docs = await ResearchExecutionModel.find(
+      { sessionId: new Types.ObjectId(sessionId) },
+      { executionId: 1 },
+    )
+      .session(session ?? null)
+      .lean()
+      .exec();
+    return docs.map((doc) => doc.executionId);
   }
 
   async deleteBySessionId(
@@ -209,8 +240,9 @@ export class MongoResearchExecutionRepository {
   async getEvent(
     executionId: string,
     eventId: ResearchExecutionEventName,
+    session?: ClientSession,
   ) {
-    const execution = await this.findByExecutionId(executionId);
+    const execution = await this.findByExecutionId(executionId, session);
     return execution?.events.find((event) => event.eventId === eventId) ?? null;
   }
 
@@ -343,13 +375,12 @@ export class MongoResearchExecutionRepository {
   async ensureSteps(
     executionId: string,
     steps: ResearchExecutionStepData[],
+    eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
+    session?: ClientSession,
   ): Promise<void> {
-    const event = await this.getEvent(
-      executionId,
-      "executeConcurrentResearchStepsNode",
-    );
+    const event = await this.getEvent(executionId, eventId, session);
     if (!event) {
-      throw new Error("Concurrent research execution event was not found.");
+      throw new Error(`Research execution event "${eventId}" was not found.`);
     }
 
     const existingIds = new Set((event.steps ?? []).map((step) => step.stepId));
@@ -368,7 +399,7 @@ export class MongoResearchExecutionRepository {
         outputSnippet: undefined,
         searchResults: [],
         error: null,
-        idempotencyKey: `${executionId}:${step.id}`,
+        idempotencyKey: `${executionId}:${eventId}:${step.id}`,
         leaseOwner: null,
         leaseExpiresAt: null,
         heartbeatAt: null,
@@ -376,21 +407,23 @@ export class MongoResearchExecutionRepository {
 
     if (missingSteps.length > 0) {
       await ResearchExecutionModel.updateOne(
-        { executionId, "events.eventId": "executeConcurrentResearchStepsNode" },
+        { executionId, "events.eventId": eventId },
         {
           $push: {
             "events.$.steps": { $each: missingSteps },
           },
         },
+        { session },
       ).exec();
     }
   }
 
-  async getSteps(executionId: string): Promise<ResearchExecutionStep[]> {
-    const event = await this.getEvent(
-      executionId,
-      "executeConcurrentResearchStepsNode",
-    );
+  async getSteps(
+    executionId: string,
+    eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
+    session?: ClientSession,
+  ): Promise<ResearchExecutionStep[]> {
+    const event = await this.getEvent(executionId, eventId, session);
     return event?.steps ?? [];
   }
 
@@ -398,6 +431,7 @@ export class MongoResearchExecutionRepository {
     executionId: string,
     stepId: string,
     workerId: string,
+    eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
   ): Promise<boolean> {
     const now = new Date();
     const result = await ResearchExecutionModel.updateOne(
@@ -405,7 +439,7 @@ export class MongoResearchExecutionRepository {
         executionId,
         events: {
           $elemMatch: {
-            eventId: "executeConcurrentResearchStepsNode",
+            eventId,
             steps: {
               $elemMatch: {
                 stepId,
@@ -436,7 +470,7 @@ export class MongoResearchExecutionRepository {
       },
       {
         arrayFilters: [
-          { "event.eventId": "executeConcurrentResearchStepsNode" },
+          { "event.eventId": eventId },
           {
             $and: [
               { "step.stepId": stepId },
@@ -463,6 +497,7 @@ export class MongoResearchExecutionRepository {
     executionId: string,
     stepId: string,
     workerId: string,
+    eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
   ): Promise<boolean> {
     const now = new Date();
     const result = await ResearchExecutionModel.updateOne(
@@ -470,7 +505,7 @@ export class MongoResearchExecutionRepository {
         executionId,
         events: {
           $elemMatch: {
-            eventId: "executeConcurrentResearchStepsNode",
+            eventId,
             steps: { $elemMatch: { stepId, status: "processing", leaseOwner: workerId } },
           },
         },
@@ -485,7 +520,7 @@ export class MongoResearchExecutionRepository {
       },
       {
         arrayFilters: [
-          { "event.eventId": "executeConcurrentResearchStepsNode" },
+          { "event.eventId": eventId },
           { "step.stepId": stepId, "step.leaseOwner": workerId },
         ],
       },
@@ -500,15 +535,17 @@ export class MongoResearchExecutionRepository {
     resultData: {
       result: string;
       outputSnippet: string;
-      searchResults: ResearchExecutionStep["searchResults"];
+      searchResults?: ResearchExecutionStep["searchResults"];
     },
+    eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
+    session?: ClientSession,
   ): Promise<void> {
     const result = await ResearchExecutionModel.updateOne(
       {
         executionId,
         events: {
           $elemMatch: {
-            eventId: "executeConcurrentResearchStepsNode",
+            eventId,
             steps: { $elemMatch: { stepId, status: "processing", leaseOwner: workerId } },
           },
         },
@@ -518,7 +555,8 @@ export class MongoResearchExecutionRepository {
           "events.$[event].steps.$[step].status": "completed",
           "events.$[event].steps.$[step].result": resultData.result,
           "events.$[event].steps.$[step].outputSnippet": resultData.outputSnippet,
-          "events.$[event].steps.$[step].searchResults": resultData.searchResults,
+          "events.$[event].steps.$[step].searchResults":
+            resultData.searchResults ?? [],
           "events.$[event].steps.$[step].completedAt": new Date(),
           "events.$[event].steps.$[step].error": null,
           "events.$[event].steps.$[step].leaseOwner": null,
@@ -527,9 +565,10 @@ export class MongoResearchExecutionRepository {
       },
       {
         arrayFilters: [
-          { "event.eventId": "executeConcurrentResearchStepsNode" },
+          { "event.eventId": eventId },
           { "step.stepId": stepId, "step.leaseOwner": workerId },
         ],
+        session,
       },
     ).exec();
     this.requireMatched(result.modifiedCount, executionId, stepId);
@@ -540,13 +579,14 @@ export class MongoResearchExecutionRepository {
     stepId: string,
     workerId: string,
     error: ResearchExecutionError,
+    eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
   ): Promise<void> {
     const result = await ResearchExecutionModel.updateOne(
       {
         executionId,
         events: {
           $elemMatch: {
-            eventId: "executeConcurrentResearchStepsNode",
+            eventId,
             steps: { $elemMatch: { stepId, status: "processing", leaseOwner: workerId } },
           },
         },
@@ -562,7 +602,7 @@ export class MongoResearchExecutionRepository {
       },
       {
         arrayFilters: [
-          { "event.eventId": "executeConcurrentResearchStepsNode" },
+          { "event.eventId": eventId },
           { "step.stepId": stepId, "step.leaseOwner": workerId },
         ],
       },

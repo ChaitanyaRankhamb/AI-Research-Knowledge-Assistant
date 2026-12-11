@@ -84,13 +84,12 @@ export class MongoResearchSessionRepository
     dbSession?: unknown,
   ): Promise<ResearchSession> {
     const clientSession = dbSession as ClientSession | undefined;
+    // Do not overwrite generatedName* fields here; they are managed atomically
+    // by setGeneratedNameStatus and saveGeneratedName to prevent race-condition resets.
     const doc = await ResearchSessionModel.findByIdAndUpdate(
       session.id.toString(),
       {
         title: session.getTitle(),
-        generatedName: session.getGeneratedName(),
-        generatedNameStatus: session.getGeneratedNameStatus(),
-        generatedNameError: session.getGeneratedNameError(),
         customTitle: session.getCustomTitle(),
         status: session.getStatus(),
         currentPlanVersion: session.getCurrentPlanVersion(),
@@ -131,7 +130,7 @@ export class MongoResearchSessionRepository
     const result = await ResearchSessionModel.updateOne(
       {
         _id: new Types.ObjectId(id),
-        generatedNameStatus: "processing",
+        generatedNameStatus: { $in: ["pending", "processing"] },
         generatedName: null,
       },
       {

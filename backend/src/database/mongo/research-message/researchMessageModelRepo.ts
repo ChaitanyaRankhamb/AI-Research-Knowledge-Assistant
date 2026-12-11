@@ -118,6 +118,24 @@ export class MongoResearchMessageRepository
     return doc ? docToMessage(doc) : null;
   }
 
+  async findUserMessageByExecutionId(
+    sessionId: string,
+    executionId: string,
+    session?: unknown,
+  ): Promise<ResearchMessage | null> {
+    if (!Types.ObjectId.isValid(sessionId)) return null;
+
+    const clientSession = session as ClientSession | undefined;
+    const doc = await ResearchMessageModel.findOne({
+      sessionId: new Types.ObjectId(sessionId),
+      executionId,
+      role: "user",
+    })
+      .session(clientSession ?? null)
+      .exec();
+    return doc ? docToMessage(doc) : null;
+  }
+
   /**
    * Retrieves messages for a session ordered sequentially.
    * Useful for loading chat history when opening a conversation.
