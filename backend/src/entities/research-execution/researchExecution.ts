@@ -12,6 +12,41 @@ export const RESEARCH_EXECUTION_EVENT_NAMES = [
 export type ResearchExecutionEventName =
   (typeof RESEARCH_EXECUTION_EVENT_NAMES)[number];
 
+export const INGESTION_STEP_IDS = [
+  "extractDocument",
+  "splitIntoChunks",
+  "processEmbeddings",
+  "storeInQdrant",
+] as const;
+
+export type IngestionStepId = (typeof INGESTION_STEP_IDS)[number];
+
+export const INGESTION_EXECUTION_STEPS: ResearchExecutionStepData[] = [
+  {
+    id: "extractDocument",
+    title: "Extract Document",
+    description: "Download original document from MinIO and extract text in memory.",
+  },
+  {
+    id: "splitIntoChunks",
+    title: "Split Into Chunks",
+    description: "Split extracted text into chunks and insert atomically into ChunkStorage.",
+    dependsOn: ["extractDocument"],
+  },
+  {
+    id: "processEmbeddings",
+    title: "Process Embeddings",
+    description: "Generate embeddings for pending chunks and persist vectors in MongoDB.",
+    dependsOn: ["splitIntoChunks"],
+  },
+  {
+    id: "storeInQdrant",
+    title: "Store In Qdrant",
+    description: "Upsert embedded chunks into Qdrant and confirm storage completion.",
+    dependsOn: ["processEmbeddings"],
+  },
+];
+
 export type ResearchExecutionStatus =
   | "pending"
   | "processing"
