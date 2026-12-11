@@ -1,5 +1,7 @@
 export const AUTH_API_BASE_URL =
-  process.env.NEXT_PUBLIC_AUTH_API_URL || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_AUTH_API_URL ||
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  "http://localhost:8000";
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || AUTH_API_BASE_URL;
 
