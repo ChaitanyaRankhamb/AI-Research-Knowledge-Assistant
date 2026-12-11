@@ -246,7 +246,8 @@ export function ResearchSidebar({
             Loading research history...
           </div>
         )}
-        {filteredSessions.length > 0 && (
+
+        {isOpen && filteredSessions.length > 0 && (
           <div className="space-y-1 px-1">
             <p className="px-2 py-2 text-[11px] font-medium text-muted-foreground">
               Recent research
@@ -363,6 +364,7 @@ export function ResearchSidebar({
             ))}
           </div>
         )}
+
         {isOpen &&
           !sessionsLoading &&
           sessions.length === 0 &&
@@ -401,6 +403,7 @@ export function ResearchSidebar({
             </div>
             <Button
               render={<Link href="/login" />}
+              nativeButton={false}
               variant="outline"
               className="w-full justify-start gap-2"
             >
@@ -413,6 +416,7 @@ export function ResearchSidebar({
             <TooltipTrigger render={<span />}>
               <Button
                 render={<Link href="/login" />}
+                nativeButton={false}
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Log in"

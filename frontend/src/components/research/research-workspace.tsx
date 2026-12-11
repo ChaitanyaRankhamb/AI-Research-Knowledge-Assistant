@@ -1,266 +1,225 @@
+
 "use client";
 
 import * as React from "react";
-import { AlertCircle, X } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/src/components/ui/button";
 import { ResearchSidebar } from "./research-sidebar";
-import { ResearchQueryBar, type AttachedDocument } from "./research-query-bar";
-import { ResearchEmptyState } from "./research-empty-state";
+import type { AttachedDocument } from "./research-query-bar";
 import { useUser } from "@/context/UserContext";
+import { getResearchExecution } from "@/components/api/research-executions.api";
+import { getResearchSession } from "@/components/api/research-sessions.api";
+import type { ResearchMessage } from "./panel-view/conversation-feed";
+import { mapSessionHistory } from "./research-session-mappers";
+import { useResearchSessions } from "./hooks/use-research-sessions";
+import { useResearchExecution } from "./hooks/use-research-execution";
 import {
-  executeResearchQuery,
-  type ChatMessage,
-  type ResearchPlanStep,
-} from "@/components/api/research-query.api";
-import { generateResearchSessionName } from "@/components/api/research-session-name.api";
-import {
-  deleteResearchSession,
-  getResearchSession,
-  listResearchSessions,
-  renameResearchSession,
-  type ResearchSessionDetail,
-  type ResearchSessionPlan,
-} from "@/components/api/research-sessions.api";
-import {
-  ConversationFeed,
-  type ResearchMessage,
-} from "./panel-view/conversation-feed";
-
-interface ResearchSessionSidebarItem {
-  id: string;
-  displayName: string;
-  namingStatus?: "naming" | "ready" | "failed";
-}
-
-function mapPlanStatus(
-  status: ResearchSessionPlan["status"],
-): ResearchMessage["planApprovalStatus"] {
-  return status === "pending_approval" ? "awaiting_approval" : "approved";
-}
-
-function toResearchPlan(plan: ResearchSessionPlan): ResearchPlanStep[] {
-  return plan.plan.steps.map((step) => ({
-    id: step.id,
-    title: step.title,
-    description: step.description,
-    dependsOn: [],
-    status: "pending",
-  }));
-}
-
-function mapSessionHistory(detail: ResearchSessionDetail): ResearchMessage[] {
-  const plansById = new Map(detail.plans.map((plan) => [plan.id, plan]));
-  const linkedPlanIds = new Set<string>();
-  const history: ResearchMessage[] = [];
-  for (const message of detail.messages) {
-    if (message.role === "tool") continue;
-    const plan = message.planVersionId
-      ? plansById.get(message.planVersionId)
-      : undefined;
-    if (plan) linkedPlanIds.add(plan.id);
-
-    history.push({
-      id: message.id,
-      role: message.role,
-      content: message.content,
-      researchPlan: plan ? toResearchPlan(plan) : undefined,
-      planApprovalStatus: plan ? mapPlanStatus(plan.status) : undefined,
-      planIterationCount: plan?.version,
-      searchResults: [],
-      retrievedChunks: [],
-      createdAt: message.createdAt,
-    });
-  }
-
-  for (const plan of detail.plans) {
-    if (linkedPlanIds.has(plan.id)) continue;
-
-    history.push({
-      id: `plan-${plan.id}`,
-      role: "assistant",
-      content: "Research plan",
-      researchPlan: toResearchPlan(plan),
-      planApprovalStatus: mapPlanStatus(plan.status),
-      planIterationCount: plan.version,
-      createdAt: plan.createdAt,
-    });
-  }
-
-  return history.sort(
-    (left, right) =>
-      new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime(),
-  );
-}
+  useResearchConversation,
+  type PendingIdempotencyOperation,
+} from "./hooks/use-research-conversation";
+import { ResearchEmptyView } from "./research-empty-view";
+import { ResearchConversationView } from "./research-conversation-view";
 
 export function ResearchWorkspace() {
+  // Get the current user's authentication state.
   const { user, isLogged, isLoading: isUserLoading } = useUser();
+
+  // Manage workspace layout and current conversation state.
   const [sidebarOpen, setSidebarOpen] = React.useState(true);
   const [viewMode, setViewMode] = React.useState<"empty" | "conversation">(
     "empty",
   );
+
+  // Manage query input and attached documents.
   const [queryText, setQueryText] = React.useState("");
   const [attachedDocs, setAttachedDocs] = React.useState<AttachedDocument[]>(
     [],
   );
-  const [activeChatId, setActiveChatId] = React.useState<string | undefined>(
-    undefined,
-  );
+
+  // Track the currently selected research session.
+  const [activeChatId, setActiveChatId] = React.useState<string | undefined>();
+
+  // Manage loading, errors, and conversation messages.
   const [isLoading, setIsLoading] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-  const [sidebarSessions, setSidebarSessions] = React.useState<
-    ResearchSessionSidebarItem[]
-  >([]);
-  const [sessionsLoadedForUser, setSessionsLoadedForUser] = React.useState<
-    string | null
-  >(null);
-  const historyRequestId = React.useRef(0);
-  const activeChatIdRef = React.useRef<string | undefined>(undefined);
-  const userId = user?.id;
-
-  // Active conversation state
   const [messages, setMessages] = React.useState<ResearchMessage[]>([]);
+
+  // Track the currently active document and last submitted query.
   const [activeDocument, setActiveDocument] =
     React.useState<AttachedDocument | null>(null);
-  const [lastUserQuery, setLastUserQuery] = React.useState<string>("");
+  const [lastUserQuery, setLastUserQuery] = React.useState("");
 
-  const refreshSessions = React.useCallback(async (signal?: AbortSignal) => {
-    const result = await listResearchSessions({ limit: 50 }, signal);
-    if (signal?.aborted) return [];
-    setSidebarSessions(
-      result.sessions.map((session) => ({
-        id: session.id,
-        displayName: session.displayName,
-      })),
-    );
-    return result.sessions;
-  }, []);
+  // Refs track the latest history request and active session without triggering re-renders.
+  const historyRequestId = React.useRef(0);
+  const activeChatIdRef = React.useRef<string | undefined>(undefined);
+  const idempotencyKeyRef =
+    React.useRef<PendingIdempotencyOperation | null>(null);
 
-  React.useEffect(() => {
-    if (!isLogged || !userId) return;
+  const userId = user?.id;
 
-    const controller = new AbortController();
-    listResearchSessions({ limit: 50 }, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        const sessions = result.sessions;
-        setSidebarSessions(
-          sessions.map((session) => ({
-            id: session.id,
-            displayName: session.displayName,
-          })),
-        );
-        const activeId = activeChatIdRef.current;
-        if (activeId && !sessions.some((session) => session.id === activeId)) {
-          activeChatIdRef.current = undefined;
-          setActiveChatId(undefined);
-          setMessages([]);
-          setViewMode("empty");
-        }
-        setSessionsLoadedForUser(userId);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Unable to load research history.",
-          );
-          setSessionsLoadedForUser(userId);
-        }
-      });
+  // Store the execution ID when a research workflow fails.
+  const [failedExecutionId, setFailedExecutionId] = React.useState<
+    string | null
+  >(null);
 
-    return () => controller.abort();
-  }, [isLogged, refreshSessions, userId]);
-
-  const isLoadingSessions =
-    isLogged && Boolean(userId) && sessionsLoadedForUser !== userId;
-
-  const handleAddDocs = (newDocs: AttachedDocument[]) => {
-    setAttachedDocs((prev) => [...prev, ...newDocs]);
-  };
-
-  const handleRemoveDoc = (id: string) => {
-    setAttachedDocs((prev) => prev.filter((doc) => doc.id !== id));
-  };
-
-  const handleGenerateSessionName = async (sessionId: string) => {
-    setSidebarSessions((prev) =>
-      prev.map((session) =>
-        session.id === sessionId
-          ? { ...session, namingStatus: "naming" }
-          : session,
-      ),
-    );
-    const result = await generateResearchSessionName(sessionId);
-
-    if (result.success) {
-      try {
-        await refreshSessions();
-      } catch (error: unknown) {
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Unable to refresh research history.",
-        );
-      }
-      setSidebarSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId
-            ? { ...session, namingStatus: "ready" }
-            : session,
-        ),
-      );
-    } else {
-      setSidebarSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId
-            ? { ...session, namingStatus: "failed" }
-            : session,
-        ),
-      );
-      setErrorMessage(result.message);
-    }
-  };
-
-  /**
-   * Reset session back to centered empty state
-   */
-  const handleNewChat = () => {
+  // Reset the workspace and clear all conversation-related state when starting a new chat.
+  const handleNewChat = React.useCallback(() => {
     historyRequestId.current += 1;
+    idempotencyKeyRef.current = null;
     activeChatIdRef.current = undefined;
     setViewMode("empty");
     setMessages([]);
     setAttachedDocs([]);
     setQueryText("");
     setErrorMessage(null);
+    setFailedExecutionId(null);
     setActiveDocument(null);
     setActiveChatId(undefined);
     setLastUserQuery("");
+  }, []);
+
+  // Return to the empty workspace when the active session no longer exists.
+  const handleMissingActiveSession = React.useCallback(() => {
+    activeChatIdRef.current = undefined;
+    setActiveChatId(undefined);
+    setMessages([]);
+    setViewMode("empty");
+  }, []);
+
+  // Custom hook for listing, renaming, deleting, and generating session names.
+  const sessions = useResearchSessions({
+    isLogged,
+    userId,
+    activeChatId,
+    activeChatIdRef,
+    onDeleteActiveSession: handleNewChat,
+    onMissingActiveSession: handleMissingActiveSession,
+    setErrorMessage,
+  });
+
+  // Custom hook for tracking execution progress and handling failed executions.
+  const execution = useResearchExecution({
+    activeChatIdRef,
+    refreshSessions: sessions.refreshSessions,
+    setMessages,
+    setLastUserQuery,
+    setErrorMessage,
+    setIsLoading,
+    failedExecutionId,
+    setFailedExecutionId,
+  });
+
+  // Custom hook for submitting queries, editing plans, and managing conversations.
+  const conversation = useResearchConversation({
+    messages,
+    setMessages,
+    activeChatId,
+    setActiveChatId,
+    activeChatIdRef,
+    viewMode,
+    setViewMode,
+    setQueryText,
+    idempotencyKeyRef,
+    setAttachedDocs,
+    activeDocument,
+    setActiveDocument,
+    lastUserQuery,
+    setLastUserQuery,
+    setIsLoading,
+    setErrorMessage,
+    setFailedExecutionId,
+    waitForResearchExecution: execution.waitForResearchExecution,
+    handleGenerateSessionName: sessions.handleGenerateSessionName,
+    setSidebarSessions: sessions.setSidebarSessions,
+  });
+
+  // Add newly selected documents to the existing attachment list.
+  const handleAddDocs = (newDocs: AttachedDocument[]) => {
+    setAttachedDocs((previous) => [...previous, ...newDocs]);
   };
 
+  // Remove an attached document using its unique ID.
+  const handleRemoveDoc = (id: string) => {
+    setAttachedDocs((previous) => previous.filter((doc) => doc.id !== id));
+  };
+
+  // Load a selected session and restore its previous conversation.
   const handleSelectChat = async (sessionId: string) => {
+    // Generate a request ID to prevent outdated responses from updating the workspace.
     const requestId = ++historyRequestId.current;
+    idempotencyKeyRef.current = null;
+
+    // Update the active session and reset the previous conversation state.
     activeChatIdRef.current = sessionId;
     setActiveChatId(sessionId);
     setViewMode("conversation");
     setMessages([]);
     setErrorMessage(null);
+    setFailedExecutionId(null);
     setIsLoading(true);
 
     try {
+      // Fetch the complete session history from the backend.
       const detail = await getResearchSession(sessionId);
+
+      // Ignore the response if another session was selected in the meantime.
       if (requestId !== historyRequestId.current) return;
 
+      // Convert backend session messages into the frontend message format.
       const loadedMessages = mapSessionHistory(detail);
       setMessages(loadedMessages);
+
+      // Restore the most recent user query for the conversation.
       setLastUserQuery(
-        loadedMessages.find((message) => message.role === "user")?.content ??
+        [...loadedMessages]
+          .reverse()
+          .find((message) => message.role === "user")?.content ??
           detail.session.title,
       );
+
+      // Clear document attachments when switching to an existing session.
       setActiveDocument(null);
       setAttachedDocs([]);
+
+      // Find the latest execution associated with the loaded conversation.
+      const latestExecutionId = [...loadedMessages]
+        .reverse()
+        .find((message) => message.executionId)?.executionId;
+
+      if (latestExecutionId) {
+        // Fetch the latest execution status to restore workflow progress.
+        const progress = await getResearchExecution(latestExecutionId);
+
+        // Ignore outdated execution responses.
+        if (requestId !== historyRequestId.current) return;
+
+        // Restore the failed execution state and display its error.
+        if (progress.status === "failed") {
+          setFailedExecutionId(latestExecutionId);
+          setErrorMessage(
+            progress.error?.message || "The research workflow failed.",
+          );
+        } else if (
+          progress.status === "pending" ||
+          progress.status === "processing"
+        ) {
+          // Resume polling when the execution is still running or waiting in the queue.
+          void execution.waitForResearchExecution(latestExecutionId).catch(
+            (error: unknown) => {
+              // Display polling errors only if this session is still active.
+              if (requestId === historyRequestId.current) {
+                setErrorMessage(
+                  error instanceof Error
+                    ? error.message
+                    : "Unable to load research progress.",
+                );
+              }
+            },
+          );
+        }
+      }
     } catch (error: unknown) {
+      // Display session-loading errors only for the currently selected session.
       if (requestId === historyRequestId.current) {
         setErrorMessage(
           error instanceof Error
@@ -269,415 +228,82 @@ export function ResearchWorkspace() {
         );
       }
     } finally {
+      // Stop the loading indicator only for the latest session request.
       if (requestId === historyRequestId.current) setIsLoading(false);
-    }
-  };
-
-  const handleRenameSession = async (
-    sessionId: string,
-    title: string,
-  ): Promise<boolean> => {
-    try {
-      const updated = await renameResearchSession(sessionId, title);
-      setSidebarSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId
-            ? { id: updated.id, displayName: updated.displayName }
-            : session,
-        ),
-      );
-      return true;
-    } catch (error: unknown) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Unable to rename this session.",
-      );
-      return false;
-    }
-  };
-
-  const handleDeleteSession = async (sessionId: string): Promise<boolean> => {
-    try {
-      await deleteResearchSession(sessionId);
-      setSidebarSessions((prev) =>
-        prev.filter((session) => session.id !== sessionId),
-      );
-      if (activeChatId === sessionId) handleNewChat();
-      return true;
-    } catch (error: unknown) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Unable to delete this session.",
-      );
-      return false;
-    }
-  };
-
-  /**
-   * Dispatch query (either from centered empty state or from docked bottom panel bar)
-   */
-  const handleSubmit = async (query: string, docs: AttachedDocument[]) => {
-    if (!query && docs.length === 0) return;
-    const isFirstQuery = !activeChatId;
-
-    // Transition from empty state to conversation panel
-    if (viewMode === "empty") {
-      setViewMode("conversation");
-    }
-
-    // Capture attached document if provided
-    if (docs.length > 0 && docs[0]) {
-      setActiveDocument(docs[0]);
-    }
-
-    setLastUserQuery(query);
-
-    // Append User Message to conversation feed
-    const userMsgId = Date.now().toString();
-    const newUserMessage: ResearchMessage = {
-      id: userMsgId,
-      role: "user",
-      content: query,
-      attachedDocs: docs.length > 0 ? [...docs] : undefined,
-      createdAt: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
-
-    setMessages((prev) => [...prev, newUserMessage]);
-    setIsLoading(true);
-    setErrorMessage(null);
-
-    // Prepare conversation history payload for backend
-    const conversationHistory: ChatMessage[] = [
-      ...messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
-      { role: "user" as const, content: query },
-    ];
-
-    // File to send (either newly attached or existing active document's file)
-    const attachedFile = docs[0]?.file || activeDocument?.file || null;
-
-    try {
-      const response = await executeResearchQuery({
-        query: query || undefined,
-        sessionId: activeChatId,
-        document: attachedFile,
-        conversationHistory,
-        action: "generate_plan",
-      });
-
-      // if response genarated successfully, create a session id and set it as active chat id.
-      if (response.success) {
-        if (response.data.sessionId) {
-          const sessionId = response.data.sessionId;
-          activeChatIdRef.current = sessionId;
-          setActiveChatId(sessionId);
-
-          if (isFirstQuery) {
-            const fallbackName =
-              query.trim() || docs[0]?.file?.name || "Research session";
-            setSidebarSessions((prev) => [
-              {
-                id: sessionId,
-                displayName: fallbackName.slice(0, 80),
-                namingStatus: "naming",
-              },
-              ...prev.filter((session) => session.id !== sessionId),
-            ]);
-            void handleGenerateSessionName(sessionId);
-          }
-        }
-
-        const assistantMsgId = (Date.now() + 1).toString();
-        const newAssistantMessage: ResearchMessage = {
-          id: assistantMsgId,
-          role: "assistant",
-          content:
-            response.data.answer ||
-            "I have designed a research execution plan for your review. You can approve the plan to proceed with concurrent task execution and live web research, or edit the plan below.",
-          planApprovalStatus:
-            response.data.planApprovalStatus || "awaiting_approval",
-          planIterationCount: response.data.planIterationCount || 1,
-          researchPlan: response.data.researchPlan || [],
-          searchResults: response.data.searchResults || [],
-          retrievedChunks: response.data.retrievedChunks || [],
-          createdAt: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        };
-
-        setMessages((prev) => [...prev, newAssistantMessage]);
-
-        // Clear query text & documents from input composer
-        setQueryText("");
-        setAttachedDocs([]);
-      } else {
-        setErrorMessage(response.message);
-      }
-    } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "An unexpected error occurred.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  /**
-   * Human-in-the-Loop: User approves research plan
-   */
-  const handleApprovePlan = async (
-    messageId: string,
-    plan: ResearchPlanStep[],
-  ) => {
-    setIsLoading(true);
-    setErrorMessage(null);
-
-    // Optimistically update message status to in progress
-    setMessages((prev) =>
-      prev.map((msg) =>
-        msg.id === messageId
-          ? {
-              ...msg,
-              planApprovalStatus: "approved",
-              researchPlan: plan.map((s) => ({
-                ...s,
-                status: "in_progress",
-              })),
-            }
-          : msg,
-      ),
-    );
-
-    const historyPayload: ChatMessage[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    const attachedFile = activeDocument?.file || null;
-
-    try {
-      const response = await executeResearchQuery({
-        query: lastUserQuery || undefined,
-        sessionId: activeChatId,
-        document: attachedFile,
-        conversationHistory: historyPayload,
-        action: "approve_plan",
-        researchPlan: plan,
-      });
-
-      if (response.success) {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === messageId
-              ? {
-                  ...msg,
-                  content:
-                    response.data.answer ||
-                    "Research query executed successfully.",
-                  planApprovalStatus: "approved",
-                  researchPlan: response.data.researchPlan || plan,
-                  searchResults: response.data.searchResults || [],
-                  retrievedChunks: response.data.retrievedChunks || [],
-                }
-              : msg,
-          ),
-        );
-      } else {
-        setErrorMessage(response.message);
-      }
-    } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Failed to execute approved plan.",
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  /**
-   * Human-in-the-Loop: User requests edits to the research plan
-   */
-  const handleEditPlan = async (
-    messageId: string,
-    plan: ResearchPlanStep[],
-    feedback: string,
-  ) => {
-    setIsLoading(true);
-    setErrorMessage(null);
-
-    const historyPayload: ChatMessage[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    const attachedFile = activeDocument?.file || null;
-
-    try {
-      const response = await executeResearchQuery({
-        query: lastUserQuery || undefined,
-        sessionId: activeChatId,
-        document: attachedFile,
-        conversationHistory: historyPayload,
-        action: "edit_plan",
-        userPlanEdits: feedback,
-        researchPlan: plan,
-      });
-
-      if (response.success) {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === messageId
-              ? {
-                  ...msg,
-                  content:
-                    "I have revised the research plan incorporating your requested edits. Please review and approve.",
-                  planApprovalStatus:
-                    response.data.planApprovalStatus || "awaiting_approval",
-                  planIterationCount:
-                    response.data.planIterationCount ||
-                    (msg.planIterationCount || 1) + 1,
-                  researchPlan: response.data.researchPlan || plan,
-                }
-              : msg,
-          ),
-        );
-      } else {
-        setErrorMessage(response.message);
-      }
-    } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Failed to update research plan.",
-      );
-    } finally {
-      setIsLoading(false);
     }
   };
 
   return (
     <div className="flex h-dvh w-screen overflow-hidden bg-background text-foreground">
-      {/* 1. Left Sidebar (ChatGPT-style) */}
+      {/* Sidebar provides session navigation and management. */}
       <ResearchSidebar
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen(!sidebarOpen)}
         activeChatId={activeChatId}
-        sessions={isLogged ? sidebarSessions : []}
-        sessionsLoading={isLoadingSessions}
+        sessions={isLogged ? sessions.sidebarSessions : []}
+        sessionsLoading={sessions.isLoadingSessions}
         onSelectChat={(id) => void handleSelectChat(id)}
-        onRenameSession={handleRenameSession}
-        onDeleteSession={handleDeleteSession}
+        onRenameSession={sessions.handleRenameSession}
+        onDeleteSession={sessions.handleDeleteSession}
         onNewChat={handleNewChat}
       />
 
-      {/* 2. Main Content Viewport */}
-      <div className="flex flex-col flex-1 h-full min-w-0 overflow-hidden relative">
-        {/* Top Navbar */}
+      <div className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Display authentication options for users who are not logged in. */}
         <header className="absolute right-0 top-0 z-10 flex h-14 items-center gap-2 px-4">
           {!isUserLoading && !isLogged && (
             <>
               <Button
                 render={<Link href="/login" />}
+                nativeButton={false}
                 variant="ghost"
                 size="sm"
               >
                 Log in
               </Button>
-              <Button render={<Link href="/register" />} size="sm">
+              <Button
+                render={<Link href="/register" />}
+                nativeButton={false}
+                size="sm"
+              >
                 Sign up
               </Button>
             </>
           )}
         </header>
 
-        {/* Dynamic View: Empty State vs Conversation View */}
-        {viewMode === "empty" || !isLogged || isLoadingSessions ? (
-          /* Empty State: Instruction with Query Composer in the middle like Microsoft Copilot */
-          <main className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-4">
-            <div className="w-full max-w-3xl flex flex-col items-center">
-              {/* Instruction header */}
-              <ResearchEmptyState />
-
-              {/* Error Banner if request failed */}
-              {errorMessage && (
-                <div className="w-full mb-3 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs animate-in fade-in">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="size-4 shrink-0" />
-                    <span>{errorMessage}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setErrorMessage(null)}
-                    className="p-1 rounded-md hover:bg-destructive/15 text-destructive/80 hover:text-destructive transition-colors"
-                    aria-label="Dismiss error"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {/* Query composer directly below the instruction */}
-              <ResearchQueryBar
-                value={queryText}
-                onChange={setQueryText}
-                onSubmit={handleSubmit}
-                attachedDocs={attachedDocs}
-                onAddDocs={handleAddDocs}
-                onRemoveDoc={handleRemoveDoc}
-                isLoading={isLoading}
-              />
-            </div>
-          </main>
+        {/* Render the empty workspace or active conversation based on the current state. */}
+        {viewMode === "empty" || !isLogged || sessions.isLoadingSessions ? (
+          <ResearchEmptyView
+            queryText={queryText}
+            onQueryChange={setQueryText}
+            onSubmit={conversation.handleSubmit}
+            attachedDocs={attachedDocs}
+            onAddDocs={handleAddDocs}
+            onRemoveDoc={handleRemoveDoc}
+            isLoading={isLoading}
+            errorMessage={errorMessage}
+            failedExecutionId={failedExecutionId}
+            onRetry={() => void execution.handleRetryResearch()}
+            onDismissError={() => setErrorMessage(null)}
+          />
         ) : (
-          /* Conversation View with Docked Bottom Query Bar */
-          <div className="relative flex-1 min-h-0 overflow-hidden">
-            {errorMessage && (
-              <div className="absolute left-4 right-4 top-2 z-10 flex items-center justify-between gap-2 rounded-xl border border-destructive/20 bg-destructive/10 px-3.5 py-2 text-xs text-destructive animate-in fade-in">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="size-4 shrink-0" />
-                  <span>{errorMessage}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setErrorMessage(null)}
-                  className="p-1 rounded-md hover:bg-destructive/15 text-destructive/80 hover:text-destructive transition-colors"
-                  aria-label="Dismiss error"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            )}
-
-            <div
-              className={`absolute inset-0 overflow-y-auto ${
-                errorMessage ? "pt-16" : ""
-              }`}
-            >
-              <ConversationFeed
-                messages={messages}
-                isLoading={isLoading}
-                onApprovePlan={handleApprovePlan}
-                onEditPlan={handleEditPlan}
-              />
-            </div>
-
-            <div className="pointer-events-none absolute bottom-0 left-0 right-4 z-20 bg-background px-3 pb-3 pt-0">
-              <div className="pointer-events-auto mx-auto w-full max-w-3xl">
-                <ResearchQueryBar
-                  value={queryText}
-                  onChange={setQueryText}
-                  onSubmit={handleSubmit}
-                  attachedDocs={attachedDocs}
-                  onAddDocs={handleAddDocs}
-                  onRemoveDoc={handleRemoveDoc}
-                  isLoading={isLoading}
-                  placeholder="Ask a follow-up research question in this conversation..."
-                />
-              </div>
-            </div>
-          </div>
+          <ResearchConversationView
+            messages={messages}
+            isLoading={isLoading}
+            onApprovePlan={conversation.handleApprovePlan}
+            onEditPlan={conversation.handleEditPlan}
+            queryText={queryText}
+            onQueryChange={setQueryText}
+            onSubmit={conversation.handleSubmit}
+            attachedDocs={attachedDocs}
+            onAddDocs={handleAddDocs}
+            onRemoveDoc={handleRemoveDoc}
+            errorMessage={errorMessage}
+            failedExecutionId={failedExecutionId}
+            onRetry={() => void execution.handleRetryResearch()}
+            onDismissError={() => setErrorMessage(null)}
+          />
         )}
       </div>
     </div>

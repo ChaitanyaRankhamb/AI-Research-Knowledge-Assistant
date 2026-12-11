@@ -45,12 +45,17 @@ export function ResearchQueryBar({
   placeholder = "Ask a deep research question, summarize findings, or explore your documents...",
   isLoading = false,
 }: ResearchQueryBarProps) {
+  // Tracks whether voice recording is active.
   const [isListening, setIsListening] = React.useState(false);
+
+  // Refs provide direct access to the file input and textarea elements.
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  // Switches the layout when the query becomes longer.
   const isMultiline = value.length >= 80;
 
-  // Auto-resize textarea as user types
+  // Automatically adjusts textarea height based on its content.
   React.useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
@@ -59,15 +64,23 @@ export function ResearchQueryBar({
     }
   }, [value]);
 
+  // Enables submission when there is text or at least one document.
+  const canSubmit = (value.trim().length > 0 || attachedDocs.length > 0) && !isLoading;
+
+  const submitCurrentQuery = () => {
+    if (!canSubmit) return;
+    onSubmit(value.trim(), attachedDocs);
+  };
+
+  // Submits the query on Enter while allowing Shift+Enter for new lines.
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if ((value.trim() || attachedDocs.length > 0) && !isLoading) {
-        onSubmit(value.trim(), attachedDocs);
-      }
+      submitCurrentQuery();
     }
   };
 
+  // Converts selected files into the document format used by the application.
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -79,25 +92,26 @@ export function ResearchQueryBar({
       file,
     }));
 
+    // Pass the newly selected documents to the parent component.
     onAddDocs(newDocs);
-    // Reset file input
+
+    // Reset file input so the same file can be selected again.
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  // Placeholder for voice recording functionality.
   const toggleVoiceRecording = () => {
   };
 
-  const canSubmit = (value.trim().length > 0 || attachedDocs.length > 0) && !isLoading;
-
   return (
     <div className="w-full max-w-3xl mx-auto px-4">
-      {/* Main Query Bar Container */}
+      {/* Main query bar with focus and recording visual states. */}
       <div
         className={`relative flex flex-col rounded-3xl bg-card border border-border/80 shadow-lg shadow-black/5 dark:shadow-black/25 transition-all duration-200 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 ${
           isListening ? "border-destructive ring-2 ring-destructive/20" : ""
         }`}
       >
-        {/* Hidden File Input */}
+        {/* Hidden input triggered by the attachment button. */}
         <input
           ref={fileInputRef}
           type="file"
@@ -108,7 +122,7 @@ export function ResearchQueryBar({
           id="research-doc-upload"
         />
 
-        {/* Attached Documents Chips */}
+        {/* Displays attached documents as removable chips. */}
         {attachedDocs.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5 pb-1">
             {attachedDocs.map((doc) => (
@@ -123,6 +137,8 @@ export function ResearchQueryBar({
                 <span className="text-[10px] text-muted-foreground font-mono">
                   ({doc.size})
                 </span>
+
+                {/* Removes the selected document by its ID. */}
                 <button
                   type="button"
                   onClick={() => onRemoveDoc(doc.id)}
@@ -136,11 +152,13 @@ export function ResearchQueryBar({
           </div>
         )}
 
+        {/* Query input and action buttons. */}
         <div
           className={`flex gap-2 px-3 pt-3 pb-2 ${
             isMultiline ? "flex-col" : "items-end"
           }`}
         >
+          {/* Controlled textarea whose value is managed by the parent. */}
           <textarea
             ref={textareaRef}
             rows={1}
@@ -157,11 +175,13 @@ export function ResearchQueryBar({
             }`}
           />
 
+          {/* Action buttons adapt their layout for multiline queries. */}
           <div
             className={`flex items-center gap-2 ${
               isMultiline ? "w-full justify-between" : "shrink-0"
             }`}
           >
+            {/* Document upload button with an attachment count badge. */}
             <Tooltip>
               <TooltipTrigger render={<span />}>
                 <Button
@@ -189,12 +209,14 @@ export function ResearchQueryBar({
             </Tooltip>
 
             <div className="ml-auto flex items-center gap-2">
+              {/* Shows recording status when voice input is active. */}
               {isListening && (
                 <span className="text-[11px] text-destructive font-medium animate-pulse hidden sm:inline">
                   Recording audio...
                 </span>
               )}
 
+              {/* Voice recording control. */}
               <Tooltip>
                 <TooltipTrigger render={<span />}>
                   <Button
@@ -221,13 +243,14 @@ export function ResearchQueryBar({
                 </TooltipContent>
               </Tooltip>
 
+              {/* Submits the query and displays a loader while processing. */}
               <Tooltip>
                 <TooltipTrigger render={<span />}>
                   <Button
                     type="button"
                     size="icon-sm"
                     disabled={!canSubmit}
-                    onClick={() => onSubmit(value.trim(), attachedDocs)}
+                    onClick={submitCurrentQuery}
                     className={`size-8 rounded-full transition-all ${
                       canSubmit
                         ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm hover:scale-105"

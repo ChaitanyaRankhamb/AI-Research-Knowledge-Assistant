@@ -14,26 +14,42 @@ import {
   Globe,
   ExternalLink,
   Terminal,
+  BookOpen,
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
-import { Badge } from "@/src/components/ui/badge";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/src/components/ui/sheet";
 import { ResearchPlanCard } from "./research-plan-card";
+import {
+  buildMessageSources,
+  getFaviconUrl,
+  preprocessCitationsMarkdown,
+  type SourceListItem,
+} from "./citation-utils";
 import type { AttachedDocument } from "../research-query-bar";
 import type {
   ResearchPlanStep,
   WebSearchResult,
 } from "@/components/api/research-query.api";
+import type { ResearchSessionMessage } from "@/components/api/research-sessions.api";
 
 export interface ResearchMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  executionId?: string | null;
   attachedDocs?: AttachedDocument[];
   researchPlan?: ResearchPlanStep[];
   planApprovalStatus?: "awaiting_approval" | "edit_requested" | "approved";
   planIterationCount?: number;
   searchResults?: WebSearchResult[];
   retrievedChunks?: string[];
+  sources?: ResearchSessionMessage["sources"];
   createdAt: string;
 }
 
@@ -126,59 +142,124 @@ function CodeBlockView({
 }
 
 /**
- * Extract clean domain from URL (e.g., "builder.io", "nodejs.org")
+ * Renders a small site favicon with graceful fallback to a globe icon.
  */
-function extractDomain(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname.replace(/^www\./, "");
-  } catch {
-    return url;
+function SourceFavicon({
+  url,
+  className = "size-3.5",
+}: {
+  url?: string;
+  className?: string;
+}) {
+  const [failed, setFailed] = React.useState(false);
+  const faviconUrl = url ? getFaviconUrl(url) : null;
+
+  if (!faviconUrl || failed) {
+    return <Globe className={`${className} shrink-0 text-primary`} />;
   }
+
+  return (
+    // External favicon hostnames vary per web search result and cannot be statically listed in next.config images.remotePatterns.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={faviconUrl}
+      alt=""
+      width={14}
+      height={14}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={`${className} shrink-0 rounded-full object-cover bg-background`}
+    />
+  );
 }
 
 /**
- * Sources Showcase (Copilot & Perplexity style)
+ * Right-hand drawer displaying all verified web and document sources for a response.
  */
-function WebSourcesBar({ sources }: { sources: WebSearchResult[] }) {
-  if (!sources || sources.length === 0) return null;
-
+function SourcesSheet({
+  open,
+  onOpenChange,
+  sources,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  sources: SourceListItem[];
+}) {
   return (
-    <div className="mb-4">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground mb-2">
-        <Globe className="size-3.5 text-primary" />
-        <span>Sources & References ({sources.length})</span>
-      </div>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="w-full sm:max-w-md flex flex-col gap-0 p-0"
+      >
+        <SheetHeader className="border-b border-border px-5 py-4">
+          <SheetTitle className="flex items-center gap-2 text-base">
+            <BookOpen className="size-4 text-primary" />
+            <span>Sources ({sources.length})</span>
+          </SheetTitle>
+          <SheetDescription>
+            Web pages and retrieved document passages referenced in this answer.
+          </SheetDescription>
+        </SheetHeader>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar flex-wrap">
-        {sources.map((src, idx) => {
-          const domain = extractDomain(src.url);
-          return (
-            <a
-              key={idx}
-              href={src.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-card/80 hover:bg-muted/70 border border-border/70 hover:border-primary/30 transition-all text-xs max-w-55 shrink-0"
-              title={`${src.title}\n${src.url}`}
-            >
-              <div className="flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary text-[10px] font-mono font-bold">
-                {idx + 1}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+          {sources.map((src, idx) => {
+            const cardBody = (
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted/40">
+                  {src.kind === "web" ? (
+                    <SourceFavicon url={src.url} className="size-4" />
+                  ) : (
+                    <FileText className="size-3.5 text-primary" />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono text-muted-foreground truncate">
+                      {src.kind === "web"
+                        ? src.domain || `Source #${idx + 1}`
+                        : `Document Evidence${src.index ? ` #${src.index}` : ""}`}
+                    </span>
+                    {src.url && (
+                      <ExternalLink className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" />
+                    )}
+                  </div>
+
+                  <p className="text-xs font-semibold text-foreground leading-snug line-clamp-2 group-hover:text-primary transition-colors">
+                    {src.title}
+                  </p>
+
+                  {src.snippet && (
+                    <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-3">
+                      {src.snippet}
+                    </p>
+                  )}
+                </div>
               </div>
-              <div className="flex flex-col min-w-0">
-                <span className="font-medium text-foreground truncate text-[11px] group-hover:text-primary transition-colors">
-                  {src.title}
-                </span>
-                <span className="text-[10px] text-muted-foreground truncate font-mono">
-                  {domain}
-                </span>
+            );
+
+            return src.url ? (
+              <a
+                key={`${src.id}-${idx}`}
+                href={src.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group block rounded-xl border border-border/70 bg-card/60 hover:bg-muted/50 hover:border-primary/30 p-3 transition-colors"
+              >
+                {cardBody}
+              </a>
+            ) : (
+              <div
+                key={`${src.id}-${idx}`}
+                className="rounded-xl border border-border/70 bg-card/60 p-3"
+              >
+                {cardBody}
               </div>
-              <ExternalLink className="size-3 text-muted-foreground shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-            </a>
-          );
-        })}
-      </div>
-    </div>
+            );
+          })}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -191,6 +272,9 @@ export function ConversationFeed({
 }: ConversationFeedProps) {
   const feedEndRef = React.useRef<HTMLDivElement | null>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [activeSources, setActiveSources] = React.useState<
+    SourceListItem[] | null
+  >(null);
 
   React.useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -211,6 +295,20 @@ export function ConversationFeed({
       {messages.map((message) => {
         const isUser = message.role === "user";
         const isCopied = copiedId === message.id;
+        const { webByIndex, evidenceByIndex, uniqueSources } = !isUser
+          ? buildMessageSources(message)
+          : {
+              webByIndex: new Map<number, SourceListItem>(),
+              evidenceByIndex: new Map<number, SourceListItem>(),
+              uniqueSources: [] as SourceListItem[],
+            };
+        const renderedContent = !isUser
+          ? preprocessCitationsMarkdown(
+              message.content,
+              webByIndex,
+              evidenceByIndex,
+            )
+          : message.content;
 
         return (
           <div
@@ -255,11 +353,6 @@ export function ConversationFeed({
               ) : (
                 /* Assistant response layout (ChatGPT & Microsoft Copilot style) */
                 <div className="w-full flex flex-col gap-2">
-                  {/* Web Sources Grid/Carousel */}
-                  {message.searchResults && message.searchResults.length > 0 && (
-                    <WebSourcesBar sources={message.searchResults} />
-                  )}
-
                   {/* Research Plan Card (with HITL Approval / Edit controls) */}
                   {message.researchPlan && message.researchPlan.length > 0 && (
                     <ResearchPlanCard
@@ -355,18 +448,81 @@ export function ConversationFeed({
                               {...props}
                             />
                           ),
-                          a: ({ href, children, ...props }) => (
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-0.5 text-primary hover:underline font-medium text-xs align-baseline"
-                              {...props}
-                            >
-                              <span>{children}</span>
-                              <ExternalLink className="size-2.5 inline shrink-0 ml-0.5" />
-                            </a>
-                          ),
+                          a: ({ href, title, children, ...props }) => {
+                            const isCitation =
+                              typeof title === "string" &&
+                              title.startsWith("cite:");
+                            const isInternalCite =
+                              typeof href === "string" &&
+                              href.startsWith("#cite-");
+                            const isDocCite =
+                              (typeof title === "string" &&
+                                title.startsWith("cite:doc:")) ||
+                              (typeof href === "string" &&
+                                (href.startsWith("#cite-evidence-") ||
+                                  href === "#cite-doc"));
+
+                            if (isInternalCite) {
+                              const evidenceMatch =
+                                /^#cite-evidence-(\d+)$/.exec(href || "");
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (evidenceMatch && onSelectCitation) {
+                                      onSelectCitation(
+                                        Math.max(
+                                          0,
+                                          Number(evidenceMatch[1]) - 1,
+                                        ),
+                                      );
+                                    }
+                                    if (uniqueSources.length > 0) {
+                                      setActiveSources(uniqueSources);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 mx-0.5 px-2 py-0.5 rounded-full bg-muted/80 hover:bg-muted border border-border/70 text-[11px] font-medium text-foreground/90 align-baseline cursor-pointer transition-colors"
+                                  title="View cited source"
+                                >
+                                  {isDocCite ? (
+                                    <FileText className="size-3 shrink-0 text-primary" />
+                                  ) : (
+                                    <Globe className="size-3 shrink-0 text-primary" />
+                                  )}
+                                  <span>{children}</span>
+                                </button>
+                              );
+                            }
+
+                            if (isCitation) {
+                              return (
+                                <a
+                                  href={href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 mx-0.5 px-2 py-0.5 rounded-full bg-muted/80 hover:bg-muted border border-border/70 text-[11px] font-medium text-foreground/90 align-baseline no-underline transition-colors"
+                                  {...props}
+                                >
+                                  <SourceFavicon url={href} className="size-3" />
+                                  <span>{children}</span>
+                                </a>
+                              );
+                            }
+
+                            return (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-primary hover:underline font-medium text-xs align-baseline"
+                                {...props}
+                              >
+                                <SourceFavicon url={href} className="size-3" />
+                                <span>{children}</span>
+                                <ExternalLink className="size-2.5 inline shrink-0" />
+                              </a>
+                            );
+                          },
                           pre: ({ children }) => <>{children}</>,
                           code({ className, children, ...props }) {
                             const match = /language-(\w+)/.exec(className || "");
@@ -396,13 +552,13 @@ export function ConversationFeed({
                           },
                         }}
                       >
-                        {message.content}
+                        {renderedContent}
                       </ReactMarkdown>
                     </div>
                   )}
 
                   {/* Response Actions Toolbar */}
-                  <div className="flex items-center gap-2 pt-1 px-1">
+                  <div className="flex items-center justify-between gap-2 pt-1.5 px-1">
                     <Button
                       variant="ghost"
                       size="icon-xs"
@@ -417,26 +573,35 @@ export function ConversationFeed({
                       )}
                     </Button>
 
-                    {message.retrievedChunks &&
-                      message.retrievedChunks.length > 0 && (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] h-4.5 px-2 rounded-full border-border bg-muted/30 text-muted-foreground cursor-pointer hover:bg-muted/60"
-                          onClick={() => onSelectCitation?.(0)}
-                        >
-                          {message.retrievedChunks.length} document citation(s)
-                        </Badge>
-                      )}
-
-                    {message.searchResults &&
-                      message.searchResults.length > 0 && (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] h-4.5 px-2 rounded-full border-success/30 bg-success/10 text-success font-mono"
-                        >
-                          {message.searchResults.length} web sources verified
-                        </Badge>
-                      )}
+                    {uniqueSources.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setActiveSources(uniqueSources)}
+                        className="h-7 px-2.5 rounded-full border-border/70 bg-background/80 hover:bg-muted/70 text-xs font-medium text-foreground/90 gap-2 cursor-pointer"
+                        title="View all cited sources"
+                      >
+                        <span className="flex items-center -space-x-1.5">
+                          {uniqueSources.slice(0, 3).map((src, idx) => (
+                            <span
+                              key={`${src.id}-${idx}`}
+                              className="flex size-4 items-center justify-center rounded-full border border-background bg-muted overflow-hidden"
+                            >
+                              {src.kind === "web" ? (
+                                <SourceFavicon
+                                  url={src.url}
+                                  className="size-3.5"
+                                />
+                              ) : (
+                                <FileText className="size-2.5 text-primary" />
+                              )}
+                            </span>
+                          ))}
+                        </span>
+                        <span>Sources</span>
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -470,6 +635,14 @@ export function ConversationFeed({
       )}
 
       <div ref={feedEndRef} />
+
+      <SourcesSheet
+        open={activeSources !== null}
+        onOpenChange={(open) => {
+          if (!open) setActiveSources(null);
+        }}
+        sources={activeSources || []}
+      />
     </div>
   );
 }
