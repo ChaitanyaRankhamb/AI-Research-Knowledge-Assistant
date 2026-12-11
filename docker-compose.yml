@@ -1,0 +1,563 @@
+# image: official images of docker
+# container_name: custom container name
+# restart: it will restart the container. has two properties. always and unless-stopped.
+# use username & password of mongodb database from environment
+# volumes: it will prevents the data loss when the container stops
+#healthcheck is used to check the current service is running well or not test: the command docker runs to check the container health. interval: how ofter the health check runs. timeout: how long docker waits for healthcheck to finish the command before marking it as failed. retries: how many consecutive failures are allowed before marking the container as unhealthy.
+
+services:
+  # redis service definition
+  redis:
+    image: redis/redis-stack:latest # redis image name
+    container_name: ai-research-redis # redis container name
+    restart: unless-stopped # make it stop when manually stop else restart
+
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+
+      # By default, Redis only snapshots data periodically (every few minutes). If Redis crashes unexpectedly, you could lose data. Adding --appendonly yes writes every operation to disk:
+    command:
+      [
+        "sh",
+        "-c",
+        'exec redis-server --requirepass "$${REDIS_PASSWORD}" --appendonly yes',
+      ]
+
+    volumes:
+      - redis_data_ai_research:/data # keep redis data persistent
+
+    ports:
+      - "127.0.0.1:6379:6379" # Redis port mapping
+
+    healthcheck:
+      # it will check the health of the redis
+      test: ["CMD-SHELL", 'redis-cli -a "$${REDIS_PASSWORD}" ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # minio service definition
+  minio:
+    # official minio image
+    image: minio/minio:latest
+
+    container_name: ai-research-minio # minio container name
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:9002:9000" # S3 API
+      - "127.0.0.1:9003:9001" # MinIO Console
+
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY must be set}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY must be set}
+
+    # run minio server
+    command: server /data --console-address ":9001"
+
+    volumes:
+      - minio_data_ai_research:/data # persistent storage
+
+    healthcheck:
+      # check minio health
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # qdrant service definition
+  qdrant:
+    # Official Qdrant Docker image
+    image: qdrant/qdrant:latest
+
+    # Easy-to-identify container name
+    container_name: ai-research-qdrant
+
+    # Automatically restart unless manually stopped
+    restart: unless-stopped
+
+    # Expose Qdrant ports only to the local machine
+    ports:
+      # HTTP API and dashboard
+      - "127.0.0.1:6333:6333"
+
+      # gRPC API
+      - "127.0.0.1:6334:6334"
+
+    # Persist vector data even if the container is recreated
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?QDRANT_API_KEY must be set}
+
+    # Check whether Qdrant HTTP API is responding
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c '</dev/tcp/127.0.0.1/6333'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # backend1 service definition
+  backend1:
+    # tells docker you are building your own backend image
+    build:
+      context: ./backend # go to backend directory
+      dockerfile: Dockerfile # backend Dockerfile name
+
+    container_name: ai-research-backend-1 # backend container name
+    restart: unless-stopped
+
+    depends_on:
+      # backend depends on redis and minio services
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+    expose:
+      - "8000" # backend runs internally on 8000 (matches Dockerfile EXPOSE 8000)
+
+    env_file:
+      - ./backend/.env # load environment variables
+
+    environment:
+      NODE_ENV: production # set runtime environment
+      PORT: 8000 # must match Dockerfile ENV PORT=8000
+
+      # internal docker services — override the .env values with Docker service names
+      REDIS_URI: redis://default:${REDIS_PASSWORD}@redis:6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MONGODB_URI: mongodb://ai-research-mongo1:27017,ai-research-mongo2:27017,ai-research-mongo3:27017/test?replicaSet=rs0
+      QDRANT_URL: http://qdrant:6333
+      FRONTEND_URL: https://localhost
+      GOOGLE_CALLBACK_URL: https://localhost/auth/google/callback
+
+    healthcheck:
+      # it will check backend health using inline Node.js script (since base node:slim lacks wget/curl)
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:8000/', (res) => { if (res.statusCode === 200) process.exit(0); else process.exit(1); }).on('error', () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # backend2 service definition
+  backend2:
+    # tells docker you are building your own backend image
+    build:
+      context: ./backend # go to backend directory
+      dockerfile: Dockerfile # backend Dockerfile name
+
+    container_name: ai-research-backend-2 # backend container name
+    restart: unless-stopped
+
+    depends_on:
+      # backend depends on redis and minio services
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+
+    expose:
+      - "8000" # backend runs internally on 8000 (matches Dockerfile EXPOSE 8000)
+
+    env_file:
+      - ./backend/.env # load environment variables
+
+    environment:
+      NODE_ENV: production # set runtime environment
+      PORT: 8000 # must match Dockerfile ENV PORT=8000
+
+      # internal docker services — override the .env values with Docker service names
+      REDIS_URI: redis://default:${REDIS_PASSWORD}@redis:6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MONGODB_URI: mongodb://ai-research-mongo1:27017,ai-research-mongo2:27017,ai-research-mongo3:27017/test?replicaSet=rs0
+      QDRANT_URL: http://qdrant:6333
+      FRONTEND_URL: https://localhost
+      GOOGLE_CALLBACK_URL: https://localhost/auth/google/callback
+
+    healthcheck:
+      # it will check backend health using inline Node.js script (since base node:slim lacks wget/curl)
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:8000/', (res) => { if (res.statusCode === 200) process.exit(0); else process.exit(1); }).on('error', () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # backend3 service definition
+  backend3:
+    # tells docker you are building your own backend image
+    build:
+      context: ./backend # go to backend directory
+      dockerfile: Dockerfile # backend Dockerfile name
+
+    container_name: ai-research-backend-3 # backend container name
+    restart: unless-stopped
+
+    depends_on:
+      # backend depends on redis and minio services
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+
+    expose:
+      - "8000" # backend runs internally on 8000 (matches Dockerfile EXPOSE 8000)
+
+    env_file:
+      - ./backend/.env # load environment variables
+
+    environment:
+      NODE_ENV: production # set runtime environment
+      PORT: 8000 # must match Dockerfile ENV PORT=8000
+
+      # internal docker services — override the .env values with Docker service names
+      REDIS_URI: redis://default:${REDIS_PASSWORD}@redis:6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MONGODB_URI: mongodb://ai-research-mongo1:27017,ai-research-mongo2:27017,ai-research-mongo3:27017/test?replicaSet=rs0
+      QDRANT_URL: http://qdrant:6333
+      FRONTEND_URL: https://localhost
+      GOOGLE_CALLBACK_URL: https://localhost/auth/google/callback
+
+    healthcheck:
+      # it will check backend health using inline Node.js script (since base node:slim lacks wget/curl)
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:8000/', (res) => { if (res.statusCode === 200) process.exit(0); else process.exit(1); }).on('error', () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # Worker service definition
+  worker:
+    build:
+      context: ./backend # go to the backend directory
+      dockerfile: Dockerfile # backend Dockerfile name
+
+    container_name: ai-research-worker # worker container name
+
+    restart: unless-stopped # restart automatically unless manually stopped
+
+    depends_on:
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      mongo-init:
+        condition: service_completed_successfully
+
+    env_file: # load environment variables
+      - ./backend/.env
+
+    environment:
+      NODE_ENV: production
+      REDIS_URI: redis://default:${REDIS_PASSWORD}@redis:6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MONGODB_URI: mongodb://ai-research-mongo1:27017,ai-research-mongo2:27017,ai-research-mongo3:27017/test?replicaSet=rs0
+      QDRANT_URL: http://qdrant:6333
+    command: ["node", "dist/worker.js"]
+
+  # frontend service definition
+  frontend:
+    # tells docker you are building frontend image
+    build:
+      context: ./frontend # go to frontend directory
+      dockerfile: Dockerfile # frontend Dockerfile name
+
+      args:
+        # Client APIs use the public origin; the Next rewrite uses the internal backend address.
+        NEXT_PUBLIC_API_URL: https://localhost
+        NEXT_PUBLIC_AUTH_API_URL: https://localhost
+        NEXT_PUBLIC_BACKEND_URL: http://backend1:8000
+
+    container_name: ai-research-frontend # frontend container name
+    restart: unless-stopped
+
+    depends_on:
+      # frontend depends on all backend instances
+      backend1:
+        condition: service_healthy
+      backend2:
+        condition: service_healthy
+      backend3:
+        condition: service_healthy
+
+    expose:
+      - "3000" # frontend runs internally on 3000
+
+    environment:
+      NODE_ENV: production # production mode
+
+    healthcheck:
+      # check frontend health using inline Node.js (base node:slim lacks curl/wget)
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  nginx:
+    # official NGINX image
+    image: nginx:1.31.6-alpine-slim
+
+    # custom container name
+    container_name: ai-research-nginx
+
+    # restart automatically unless manually stopped
+    restart: unless-stopped
+
+    ports:
+      # public HTTP port
+      - "80:80"
+      # public HTTPS port
+      - "443:443"
+
+    # wait for dependent services
+    depends_on:
+      backend1:
+        condition: service_healthy
+      backend2:
+        condition: service_healthy
+      backend3:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+    # mount nginx configuration
+    volumes:
+      # custom nginx config
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Mount localhost SSL certificate and key.
+      - ./nginx/ssl/localhost.crt:/etc/nginx/ssl/localhost.crt:ro
+      - ./nginx/ssl/localhost.key:/etc/nginx/ssl/localhost.key:ro
+      # persistent cache directory
+      - nginx_cache:/var/cache/nginx
+
+    # healthcheck for production readiness
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    # optional security hardening
+    security_opt:
+      - no-new-privileges:true
+
+    # optional resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # MongoDB replica set - Primary candidate
+  mongo1:
+    # official MongoDB image
+    image: mongo:7.0
+
+    # custom container name
+    container_name: ai-research-mongo1
+
+    # restart automatically unless manually stopped
+    restart: unless-stopped
+
+    # start MongoDB with replica set configuration
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+
+    # expose MongoDB port to the host machine
+    ports:
+      - "127.0.0.1:27017:27017"
+
+    # persistent storage to prevent database data loss
+    volumes:
+      - mongo1_data:/data/db
+
+    # connect to the shared MongoDB replica set network
+    networks:
+      - mongo-replica-net
+      - default
+
+    # healthcheck to verify MongoDB is responding
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # MongoDB replica set - Secondary candidate
+  mongo2:
+    # official MongoDB image
+    image: mongo:7.0
+
+    # custom container name
+    container_name: ai-research-mongo2
+
+    # restart automatically unless manually stopped
+    restart: unless-stopped
+
+    # start MongoDB with the same replica set configuration
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+
+    # expose MongoDB port to the host machine
+    ports:
+      - "127.0.0.1:27018:27017"
+
+    # persistent storage to prevent database data loss
+    volumes:
+      - mongo2_data:/data/db
+
+    # connect to the shared MongoDB replica set network
+    networks:
+      - mongo-replica-net
+      - default
+
+    # healthcheck to verify MongoDB is responding
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # MongoDB replica set - Secondary candidate
+  mongo3:
+    # official MongoDB image
+    image: mongo:7.0
+
+    # custom container name
+    container_name: ai-research-mongo3
+
+    # restart automatically unless manually stopped
+    restart: unless-stopped
+
+    # start MongoDB with the same replica set configuration
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+
+    # expose MongoDB port to the host machine
+    ports:
+      - "127.0.0.1:27019:27017"
+
+    # persistent storage to prevent database data loss
+    volumes:
+      - mongo3_data:/data/db
+
+    # connect to the shared MongoDB replica set network
+    networks:
+      - mongo-replica-net
+      - default
+
+    # healthcheck to verify MongoDB is responding
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Sidecar container: initializes MongoDB replica set
+  mongo-init:
+    # use the official MongoDB image
+    image: mongo:7.0
+
+    # custom container name
+    container_name: ai-research-mongo-init
+
+    # wait until all three MongoDB containers are healthy
+    depends_on:
+      mongo1:
+        condition: service_healthy
+      mongo2:
+        condition: service_healthy
+      mongo3:
+        condition: service_healthy
+
+    # connect to the shared MongoDB replica set network
+    networks:
+      - mongo-replica-net
+
+    # run initialization only once
+    restart: "no"
+
+    # initialize replica set if it has not already been initialized
+    entrypoint: >
+      bash -c '
+        echo "Checking MongoDB replica set...";
+        mongosh --host mongo1:27017 --quiet --eval "
+          try {
+            rs.status();
+            print(\"Replica set already initialized\");
+          } catch (e) {
+            print(\"Initializing replica set rs0\");
+
+            rs.initiate({
+              _id: \"rs0\",
+              members: [
+                { _id: 0, host: \"mongo1:27017\", priority: 2 },
+                { _id: 1, host: \"mongo2:27017\", priority: 1 },
+                { _id: 2, host: \"mongo3:27017\", priority: 1 }
+              ]
+            });
+          }
+        "
+      '
+
+# MongoDB internal network
+networks:
+  default:
+    driver: bridge
+  mongo-replica-net:
+    driver: bridge
+
+volumes:
+  redis_data_ai_research: # Redis persistent data
+  minio_data_ai_research: # MinIO persistent storage
+  qdrant_data: # Qdrant vector storage
+  nginx_cache: # Nginx proxy cache
+  mongo1_data: # MongoDB primary candidate persistent data
+  mongo2_data: # MongoDB secondary candidate persistent data
+  mongo3_data: # MongoDB secondary candidate persistent data
