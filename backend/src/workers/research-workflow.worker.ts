@@ -4,6 +4,8 @@ import { researchSessionRepository } from "../database/mongo/research-session/re
 import { toResearchExecutionError } from "../entities/research-execution/researchExecution";
 import { AppError } from "../Error/appError";
 import type { ResearchSession } from "../entities/research-session/researchSession";
+import { chunkStorageRepository } from "../database/mongo/chunk-storage/chunkStorageModelRepo";
+import { DocumentLoader } from "../modules/research-query/langchain/document-loader";
 import { fileService } from "../modules/research-query/minio/file.service";
 import { researchQueryService } from "../modules/research-query/research-query.service";
 import type { ResearchWorkflowJobData } from "../queues/research-workflow.queue";
@@ -74,12 +76,23 @@ export async function processResearchWorkflow(
         );
       }
 
-      const buffer = await fileService.getDocumentBuffer(
-        storedDocument.objectName.trim(),
-      );
+      const isLargeIngestDoc =
+        storedDocument.sizeBytes >=
+        DocumentLoader.LARGE_DOCUMENT_THRESHOLD_BYTES;
+      const chunksAlreadySplit =
+        isLargeIngestDoc &&
+        phase === "execute" &&
+        (await chunkStorageRepository.countByIngestionId(executionId)) > 0;
 
-      // Prevent processing an empty document.
-      if (buffer.length === 0) {
+      // Skip re-downloading large files from MinIO on retry when chunks are already committed,
+      // and defer large-file download in execute phase to extractDocument inside IngestionGraphWorkflow.
+      const buffer =
+        chunksAlreadySplit || (isLargeIngestDoc && phase === "execute")
+          ? Buffer.alloc(0)
+          : await fileService.getDocumentBuffer(storedDocument.objectName.trim());
+
+      // Prevent processing an empty document when buffer download was required.
+      if (!chunksAlreadySplit && !(isLargeIngestDoc && phase === "execute") && buffer.length === 0) {
         throw new Error(
           `Stored research document "${storedDocument.originalName}" is empty.`,
         );
