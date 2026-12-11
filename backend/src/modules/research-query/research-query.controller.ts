@@ -1,9 +1,11 @@
 import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
-import { researchQueryService } from "./research-query.service";
+import {
+  computeResearchRequestHash,
+  researchQueryService,
+} from "./research-query.service";
 import { failureResponse, successResponse } from "../../utils/api-response";
 import { parseApiError } from "../../utils/api-error-handler";
-import { z } from "zod";
 import { UserRequestSchema } from "../../validations/research-query.validation";
 
 class ResearchQueryController {
@@ -20,7 +22,18 @@ class ResearchQueryController {
     }
 
     // Validate the incoming request body using the Zod schema.
-    const validatedData = UserRequestSchema.parse(req.body);
+    const parsedRequest = UserRequestSchema.safeParse(req.body);
+    if (!parsedRequest.success) {
+      return failureResponse(
+        res,
+        parsedRequest.error.issues[0]?.message ||
+          "Invalid research query request.",
+        400,
+        parsedRequest.error.flatten(),
+      );
+    }
+
+    const validatedData = parsedRequest.data;
 
     // Extract the main query, pasted content, and plan edits.
     const { query, pastedText, userPlanEdits } = validatedData;
@@ -41,13 +54,27 @@ class ResearchQueryController {
     const userPlanEditsValue =
       action === "edit_plan" ? cleanUserEdits : undefined;
 
-    // Generate a unique request ID when the client doesn't provide one.
+    // Generate requestId and executionId in the backend.
     const requestId = validatedData.requestId ?? randomUUID();
 
     // Determine the execution ID based on the selected workflow action.
     const executionId =
       (action === "edit_plan" ? requestId : validatedData.executionId) ??
       (action === "approve_plan" ? undefined : requestId);
+
+    // Read the client-supplied Idempotency-Key header and hash the canonical payload.
+    const idempotencyKey = req.header("idempotency-key")?.trim() || undefined;
+    const requestHash = computeResearchRequestHash({
+      action,
+      query: query?.trim(),
+      pastedText: pastedText?.trim(),
+      userPlanEdits: userPlanEditsValue,
+      researchPlan: validatedData.researchPlan,
+      conversationHistory: validatedData.conversationHistory,
+      sessionId: validatedData.sessionId,
+      executionId: validatedData.executionId,
+      document: req.file,
+    });
 
     // Send the validated request to the research query service.
     try {
@@ -65,6 +92,8 @@ class ResearchQueryController {
           sessionId: validatedData.sessionId,
           executionId,
           requestId,
+          idempotencyKey, // passes idepotency key to service for idempotency handling
+          requestHash, // passes request hash to service for idempotency handling
         },
       );
 

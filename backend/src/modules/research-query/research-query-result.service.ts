@@ -3,7 +3,57 @@ import { researchMessageRepository } from "../../database/mongo/research-message
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
+import type { IMessageSource } from "../../entities/research-message/researchMessage";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
+import type { ResearchStateType } from "./research-state";
+
+const MAX_SOURCE_SNIPPET_LENGTH = 500;
+
+/**
+ * Converts LangGraph web search results and document evidence chunks into
+ * persistent ResearchMessage sources while preserving 1-based citation IDs.
+ */
+export function buildMessageSources(
+  graphResult: Pick<
+    ResearchStateType,
+    "searchResults" | "retrievedChunks" | "document"
+  >,
+): IMessageSource[] {
+  const sources: IMessageSource[] = [];
+
+  for (const [idx, src] of (graphResult.searchResults || []).entries()) {
+    const url = src.url?.trim();
+    if (!url) continue;
+
+    sources.push({
+      sourceId: `web-${idx + 1}`,
+      title: src.title?.trim() || url,
+      url,
+      snippet: src.content?.trim().slice(0, MAX_SOURCE_SNIPPET_LENGTH),
+      retrievalScore: src.score,
+    });
+  }
+
+  const docName = graphResult.document?.fileName?.trim();
+  const documentId = graphResult.document?.documentId;
+
+  for (const [idx, chunk] of (graphResult.retrievedChunks || []).entries()) {
+    const text = chunk?.trim();
+    if (!text) continue;
+
+    sources.push({
+      sourceId: `evidence-${idx + 1}`,
+      title: docName
+        ? `${docName} (Evidence #${idx + 1})`
+        : `Document Evidence #${idx + 1}`,
+      snippet: text.slice(0, MAX_SOURCE_SNIPPET_LENGTH),
+      documentId,
+      chunkId: `evidence-${idx + 1}`,
+    });
+  }
+
+  return sources;
+}
 
 class ResearchQueryResultService {
   public async persistAssistantResponse(
@@ -11,6 +61,7 @@ class ResearchQueryResultService {
     userId: string,
     answer: string,
     executionId: string,
+    sources: IMessageSource[] = [],
   ): Promise<void> {
     const sessionId = session.getId().toString();
 
@@ -35,6 +86,7 @@ class ResearchQueryResultService {
             ),
             role: "assistant",
             content: answer,
+            sources,
             executionId,
           },
           dbSession,

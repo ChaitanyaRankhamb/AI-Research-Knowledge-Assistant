@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { buildDeterministicQdrantPointId } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -20,7 +21,10 @@ const handleLargeDocument: ResearchConditionHandler = async ({
     `Condition 4: Large document (${(document.size / (1024 * 1024)).toFixed(2)} MB) -> Running LangGraph RAG with ingestionNode (${planApprovalStatus})...`,
   );
 
-  const initialDocId = randomUUID();
+  // Derive a deterministic documentId from executionId so retries always reference the same chunks/vectors.
+  const initialDocId = executionId
+    ? buildDeterministicQdrantPointId(`doc:${executionId}`)
+    : randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",
     documentMode: "ingest",

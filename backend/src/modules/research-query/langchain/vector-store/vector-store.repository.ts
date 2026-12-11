@@ -122,12 +122,20 @@ export class VectorStoreRepository {
       `[VectorStoreRepository] Upserting ${records.length} chunk(s) (dimension: ${vectorSize}) into collection "${this.collectionName}"...`,
     );
 
-    // create point schema
+    // create point schema with deterministic ID and full ingestion/retrieval payload
     const points = records.map((record) => ({
       id: record.id,
       vector: record.vector,
       payload: {
         documentId: record.documentId,
+        ...(record.ingestionId ? { ingestionId: record.ingestionId } : {}),
+        ...(record.chunkId ? { chunkId: record.chunkId } : {}),
+        ...(record.chunkIndex !== undefined
+          ? { chunkIndex: record.chunkIndex }
+          : {}),
+        ...(record.documentVersion !== undefined
+          ? { documentVersion: record.documentVersion }
+          : {}),
         text: record.text,
         ...record.metadata,
         createdAt: record.createdAt.toISOString(),

@@ -19,6 +19,10 @@ export const VectorDocumentRecordSchema = z.object({
 export interface VectorDocumentRecord {
   id: string; // Unique primary key for the chunk (UUID string)
   documentId: string; // Identifies the parent uploaded document
+  ingestionId?: string; // Identifies the ingestion execution
+  chunkId?: string; // Deterministic chunk key (documentId:documentVersion:chunkIndex)
+  chunkIndex?: number; // 0-based sequential chunk index
+  documentVersion?: number; // Version of the ingested document
   text: string; // Chunk text content
   vector: number[]; // High-dimensional numerical vector
   metadata: ChunkMetadata; // Rich citation & provenance metadata

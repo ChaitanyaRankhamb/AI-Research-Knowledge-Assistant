@@ -70,6 +70,73 @@ export class EmbeddingService {
   }
 
   /**
+   * Generates and validates embeddings for a single batch of text strings,
+   * retrying transient API / rate-limit failures with exponential backoff.
+   */
+  public async embedBatch(
+    texts: string[],
+    config?: Partial<EmbeddingConfig>,
+  ): Promise<number[][]> {
+    if (!texts || texts.length === 0) {
+      return [];
+    }
+
+    const model = this.getEmbeddingModel(config);
+    let attempts = 0;
+    const maxAttempts = 3;
+
+    while (attempts < maxAttempts) {
+      try {
+        const batchEmbeddings = await model.embedDocuments(texts);
+
+        if (
+          !Array.isArray(batchEmbeddings) ||
+          batchEmbeddings.length !== texts.length
+        ) {
+          throw new Error(
+            `Embedding count mismatch: expected ${texts.length}, received ${Array.isArray(batchEmbeddings) ? batchEmbeddings.length : 0}.`,
+          );
+        }
+
+        const expectedDimension = config?.dimensions ?? batchEmbeddings[0]?.length;
+        const hasInvalidVector = batchEmbeddings.some(
+          (vec) =>
+            !Array.isArray(vec) ||
+            vec.length === 0 ||
+            vec.length !== expectedDimension ||
+            vec.some((val) => !Number.isFinite(val)),
+        );
+
+        if (hasInvalidVector || !expectedDimension) {
+          throw new Error(
+            "Embedding provider returned empty or dimension-mismatched vectors.",
+          );
+        }
+
+        return batchEmbeddings;
+      } catch (error: unknown) {
+        attempts++;
+        const errorMsg =
+          error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[EmbeddingService] Batch attempt ${attempts}/${maxAttempts} failed: ${errorMsg}`,
+        );
+
+        if (attempts >= maxAttempts) {
+          throw new Error(
+            `Embedding batch failed after ${maxAttempts} attempts: ${errorMsg}`,
+          );
+        }
+
+        // Exponential backoff delay (2.5s, 5s...)
+        await new Promise((resolve) => setTimeout(resolve, attempts * 2500));
+      }
+    }
+
+    throw new Error("Embedding batch exhausted all retry attempts.");
+  }
+
+  /**
    * Step 3 Method: Generate embeddings for an array of document chunks.
    * Implements robust batching and retry logic to avoid rate limits and silent empty vector failures.
    *
@@ -92,7 +159,6 @@ export class EmbeddingService {
       `[Ingestion Pipeline: Step 3 - Embedding] Generating embeddings for ${chunks.length} chunk(s)...`,
     );
 
-    const model = this.getEmbeddingModel(config);
     const allEmbeddings: number[][] = [];
     const batchSize = EmbeddingService.EMBEDDING_BATCH_SIZE;
 
@@ -107,44 +173,7 @@ export class EmbeddingService {
         `[EmbeddingService] Embedding batch ${batchNum}/${totalBatches} (${texts.length} chunks)...`,
       );
 
-      let batchEmbeddings: number[][] = [];
-      let attempts = 0;
-      const maxAttempts = 3;
-
-      while (attempts < maxAttempts) {
-        try {
-          batchEmbeddings = await model.embedDocuments(texts);
-
-          // Guard against LangChain silently returning empty arrays on quota failure
-          const hasEmpty = batchEmbeddings.some(
-            (vec) => !vec || vec.length === 0,
-          );
-          if (hasEmpty) {
-            throw new Error(
-              "Gemini API returned empty vectors (rate limit reached). Retrying...",
-            );
-          }
-
-          break; // Success
-        } catch (error: unknown) {
-          attempts++;
-          const errorMsg =
-            error instanceof Error ? error.message : String(error);
-          console.warn(
-            `[EmbeddingService] Batch ${batchNum} attempt ${attempts}/${maxAttempts} failed: ${errorMsg}`,
-          );
-
-          if (attempts >= maxAttempts) {
-            throw new Error(
-              `Embedding batch ${batchNum} failed after ${maxAttempts} attempts: ${errorMsg}`,
-            );
-          }
-
-          // Exponential backoff delay (2s, 4s...)
-          await new Promise((resolve) => setTimeout(resolve, attempts * 2500));
-        }
-      }
-
+      const batchEmbeddings = await this.embedBatch(texts, config);
       allEmbeddings.push(...batchEmbeddings);
 
       // Small delay between batches to respect Gemini free-tier RPM

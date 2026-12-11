@@ -22,7 +22,10 @@ import type { ResearchExecution } from "../../entities/research-execution/resear
 import { AppError } from "../../Error/appError";
 import { researchQueryFormatService } from "./research-query-format.service";
 import { researchQueryPlanService } from "./research-query-plan.service";
-import { researchQueryResultService } from "./research-query-result.service";
+import {
+  buildMessageSources,
+  researchQueryResultService,
+} from "./research-query-result.service";
 
 // Register handlers for different query and document input scenarios.
 const researchConditions: ResearchConditionHandler[] = [
@@ -83,6 +86,7 @@ class ResearchQueryWorkerService {
       pastedText,
       pastedTextSizeBytes,
       document,
+      documentStoragePath: execution.input.document?.objectName,
       conversationHistory,
       planApprovalStatus,
       userPlanEdits,
@@ -115,12 +119,14 @@ class ResearchQueryWorkerService {
           // Skip remaining pending events before persisting the final result.
           await researchExecutionRepository.skipPendingEvents(executionId);
 
-          // Save the assistant response and mark the execution as completed.
+          // Save the assistant response with its verified sources and complete the execution.
+          const sources = buildMessageSources(graphResult);
           await researchQueryResultService.persistAssistantResponse(
             session,
             userId,
             answer,
             executionId,
+            sources,
           );
 
           // Retrieve the currently active approved plan version.

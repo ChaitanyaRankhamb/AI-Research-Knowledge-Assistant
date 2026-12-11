@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { buildDeterministicQdrantPointId } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -25,7 +26,9 @@ const handleBothLarge: ResearchConditionHandler = async ({
     return null;
   }
 
-  const initialDocId = randomUUID();
+  const initialDocId = executionId
+    ? buildDeterministicQdrantPointId(`doc:${executionId}`)
+    : randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",
     documentMode: "ingest",

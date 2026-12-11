@@ -1,20 +1,35 @@
-
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { ClientSession } from "mongoose";
 import type {
   ChatMessage,
   PlanApprovalStatus,
   ResearchPlanStep,
 } from "./research-state";
 import type { ResearchDocumentFile } from "./langchain/document-loader";
+import { runInTransaction } from "../../database/mongo/transaction";
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
+import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
+import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
+import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
+import type {
+  IdempotencyOperationType,
+  IIdempotencyRequest,
+} from "../../database/mongo/idempotency-request/idempotencyRequestModel";
 import type { ResearchExecutionInput } from "../../entities/research-execution/researchExecution";
-import { enqueueResearchWorkflow } from "../../queues/research-workflow.queue";
+import {
+  enqueueResearchWorkflow,
+  type ResearchWorkflowPhase,
+} from "../../queues/research-workflow.queue";
 import { AppError } from "../../Error/appError";
 import { researchQueryPlanService } from "./research-query-plan.service";
-import { researchQueryDocumentService } from "./research-query-document.service";
+import {
+  researchQueryDocumentService,
+  type ResearchDocumentInput,
+} from "./research-query-document.service";
 import { researchQueryWorkerService } from "./research-query-worker.service";
 import { researchQuerySessionService } from "./research-query-session.service";
+import { researchExecutionService } from "../research-execution/research-execution.service";
 
 export interface ProcessResearchQueryOptions {
   action?: "generate_plan" | "edit_plan" | "approve_plan" | "auto";
@@ -24,7 +39,58 @@ export interface ProcessResearchQueryOptions {
   sessionId?: string;
   executionId?: string;
   requestId?: string;
+  idempotencyKey?: string;
+  requestHash?: string;
   executeInWorker?: boolean;
+}
+
+export function computeResearchRequestHash(input: {
+  action?: string;
+  query?: string;
+  pastedText?: string;
+  userPlanEdits?: string;
+  researchPlan?: ResearchPlanStep[];
+  conversationHistory?: ChatMessage[];
+  sessionId?: string;
+  executionId?: string;
+  document?: Pick<
+    ResearchDocumentFile,
+    "originalname" | "mimetype" | "size" | "buffer"
+  >;
+}): string {
+  const canonicalPayload = {
+    action: input.action ?? "generate_plan",
+    query: input.query?.trim() || null,
+    pastedText: input.pastedText?.trim() || null,
+    userPlanEdits: input.userPlanEdits?.trim() || null,
+    sessionId: input.sessionId?.trim() || null,
+    executionId: input.executionId?.trim() || null,
+    researchPlan: input.researchPlan ?? [],
+    conversationHistory: input.conversationHistory ?? [],
+    document: input.document
+      ? {
+          originalname: input.document.originalname,
+          mimetype: input.document.mimetype,
+          size: input.document.size,
+          contentHash: createHash("sha256")
+            .update(input.document.buffer)
+            .digest("hex"),
+        }
+      : null,
+  };
+
+  return createHash("sha256")
+    .update(JSON.stringify(canonicalPayload))
+    .digest("hex");
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === 11000
+  );
 }
 
 class ResearchQueryService {
@@ -82,15 +148,271 @@ class ResearchQueryService {
       !isPlanAction
     ) {
       console.log("Condition: Invalid request - No input provided.");
-      throw new Error(
+      throw new AppError(
         "Please provide a search query, a document, or pasted text.",
+        400,
       );
     }
+
+    // Worker invocations execute directly without HTTP idempotency.
+    if (options?.executeInWorker) {
+      return this.executeInWorkerWorkflow({
+        userId,
+        cleanQuery,
+        cleanPastedText,
+        pastedTextSizeBytes,
+        document,
+        conversationHistory,
+        planApprovalStatus,
+        userPlanEdits,
+        options,
+      });
+    }
+
+    const idempotencyKey = options?.idempotencyKey?.trim();
+    if (!idempotencyKey) {
+      throw new AppError("Idempotency-Key header is required.", 400);
+    }
+
+    const operation: IdempotencyOperationType =
+      options?.action ?? "generate_plan";
+    const scopeSessionId = options?.sessionId?.trim() || undefined;
+    const requestHash =
+      options?.requestHash ??
+      computeResearchRequestHash({
+        action: operation,
+        query: cleanQuery,
+        pastedText: cleanPastedText,
+        userPlanEdits,
+        researchPlan: options?.researchPlan,
+        conversationHistory,
+        sessionId: scopeSessionId,
+        executionId:
+          operation === "approve_plan" ? options?.executionId : undefined,
+        document,
+      });
+
+    // Fast-path check for an already persisted idempotency key before uploading or opening a transaction.
+    const existingRecord = await idempotencyRequestRepository.findByScope({
+      idempotencyKey,
+      userId,
+      sessionId: scopeSessionId,
+      operation,
+    });
+
+    if (existingRecord) {
+      idempotencyRequestRepository.assertMatchingPayload(
+        existingRecord,
+        requestHash,
+      );
+      return this.resolveExistingIdempotencyRequest(existingRecord, {
+        userId,
+        planApprovalStatus,
+      });
+    }
+
+    // Upload document to MinIO BEFORE opening the MongoDB transaction so no
+    // external object-storage I/O happens inside the transaction.
+    const preloadedDocumentInput = await this.resolveOrUploadDocumentBeforeTx({
+      userId,
+      document,
+      operation,
+      scopeSessionId,
+      executionId: options?.executionId,
+    });
+
+    let txResult:
+      | {
+          alreadyActive: true;
+          responsePayload: Record<string, unknown>;
+        }
+      | {
+          alreadyActive: false;
+          executionId: string;
+          phase: ResearchWorkflowPhase;
+          retryCount: number;
+          sessionId: string;
+          requestId: string;
+        };
+
+    try {
+      txResult = await runInTransaction(async (dbSession) =>
+        this.persistRequestTransaction({
+          dbSession,
+          userId,
+          cleanQuery,
+          cleanPastedText,
+          document,
+          preloadedDocumentInput,
+          conversationHistory,
+          planApprovalStatus,
+          userPlanEdits,
+          options,
+          idempotencyKey,
+          scopeSessionId,
+          operation,
+          requestHash,
+        }),
+      );
+    } catch (error: unknown) {
+      if (isDuplicateKeyError(error)) {
+        const winnerRecord = await idempotencyRequestRepository.findByScope({
+          idempotencyKey,
+          userId,
+          sessionId: scopeSessionId,
+          operation,
+        });
+
+        if (winnerRecord) {
+          idempotencyRequestRepository.assertMatchingPayload(
+            winnerRecord,
+            requestHash,
+          );
+          return this.resolveExistingIdempotencyRequest(winnerRecord, {
+            userId,
+            planApprovalStatus,
+          });
+        }
+      }
+
+      throw error;
+    }
+
+    if (txResult.alreadyActive) {
+      return txResult.responsePayload;
+    }
+
+    try {
+      // Enqueue the research workflow after MongoDB transaction commit.
+      await enqueueResearchWorkflow({
+        executionId: txResult.executionId,
+        phase: txResult.phase,
+        retryCount: txResult.retryCount,
+      });
+    } catch (error: unknown) {
+      // Mark the execution as failed if the job cannot be scheduled.
+      await researchExecutionRepository.setExecutionStatus(
+        txResult.executionId,
+        "failed",
+        {
+          message:
+            error instanceof Error
+              ? `Research job could not be queued: ${error.message}`
+              : "Research job could not be queued.",
+          name: error instanceof Error ? error.name : undefined,
+          occurredAt: new Date(),
+        },
+      );
+
+      throw error;
+    }
+
+    return {
+      accepted: true,
+      status: "pending",
+      planApprovalStatus,
+      sessionId: txResult.sessionId,
+      executionId: txResult.executionId,
+      requestId: txResult.requestId,
+    };
+  }
+
+  private async resolveOrUploadDocumentBeforeTx(params: {
+    userId: string;
+    document: ResearchDocumentFile | undefined;
+    operation: IdempotencyOperationType;
+    scopeSessionId?: string;
+    executionId?: string;
+  }): Promise<ResearchDocumentInput | null> {
+    const { userId, document, operation, scopeSessionId, executionId } = params;
+
+    if (!document || operation === "approve_plan") {
+      return null;
+    }
+
+    if (operation === "edit_plan" && scopeSessionId) {
+      const existingSession =
+        await researchSessionRepository.findById(scopeSessionId);
+      if (
+        existingSession &&
+        existingSession.getUserId().toString() === userId &&
+        existingSession.getPendingPlanVersionId()
+      ) {
+        const parentPlanExecution =
+          await researchExecutionRepository.findBySessionAndPlanVersion(
+            scopeSessionId,
+            existingSession.getPendingPlanVersionId()!,
+          );
+        if (parentPlanExecution?.input?.document) {
+          return parentPlanExecution.input.document;
+        }
+      }
+    }
+
+    if (executionId) {
+      const existingExecution =
+        await researchExecutionRepository.findByExecutionId(executionId);
+      if (existingExecution?.input?.document) {
+        return existingExecution.input.document;
+      }
+    }
+
+    return researchQueryDocumentService.uploadDocument(
+      userId,
+      undefined,
+      document,
+    );
+  }
+
+  private async persistRequestTransaction(params: {
+    dbSession: ClientSession;
+    userId: string;
+    cleanQuery: string | undefined;
+    cleanPastedText: string | undefined;
+    document: ResearchDocumentFile | undefined;
+    preloadedDocumentInput: ResearchDocumentInput | null;
+    conversationHistory: ChatMessage[];
+    planApprovalStatus: PlanApprovalStatus;
+    userPlanEdits: string | undefined;
+    options?: ProcessResearchQueryOptions;
+    idempotencyKey: string;
+    scopeSessionId?: string;
+    operation: IdempotencyOperationType;
+    requestHash: string;
+  }): Promise<
+    | {
+        alreadyActive: true;
+        responsePayload: Record<string, unknown>;
+      }
+    | {
+        alreadyActive: false;
+        executionId: string;
+        phase: ResearchWorkflowPhase;
+        retryCount: number;
+        sessionId: string;
+        requestId: string;
+      }
+  > {
+    const {
+      dbSession,
+      userId,
+      cleanQuery,
+      cleanPastedText,
+      document,
+      preloadedDocumentInput,
+      conversationHistory,
+      planApprovalStatus,
+      userPlanEdits,
+      options,
+      idempotencyKey,
+      scopeSessionId,
+      operation,
+      requestHash,
+    } = params;
 
     const isApprovalAction =
       options?.action === "approve_plan" || options?.action === "edit_plan";
 
-    // Prepare the user message according to the requested action.
     const userMessageContent =
       options?.action === "approve_plan"
         ? undefined
@@ -100,13 +422,13 @@ class ResearchQueryService {
             cleanPastedText ||
             (document ? `Uploaded document: ${document.originalname}` : undefined);
 
-    // Look up an existing execution to make repeated requests idempotent.
-    const existingRequestExecution =
-      !options?.executeInWorker && options?.requestId
-        ? await researchExecutionRepository.findByRequestId(options.requestId)
-        : null;
+    const existingRequestExecution = options?.requestId
+      ? await researchExecutionRepository.findByRequestId(
+          options.requestId,
+          dbSession,
+        )
+      : null;
 
-    // Prevent a request ID from being reused across different sessions.
     if (
       existingRequestExecution &&
       options?.sessionId &&
@@ -118,31 +440,29 @@ class ResearchQueryService {
       );
     }
 
-    // Resolve an existing session or create a new one when required.
-    const session =
-      await researchQuerySessionService.resolveSession({
-        userId,
-        userMessageContent,
-        cleanQuery,
-        cleanPastedText,
-        document,
-        isApprovalAction,
-        options,
-        existingRequestExecution,
-      });
+    const session = await researchQuerySessionService.resolveSession({
+      userId,
+      userMessageContent,
+      cleanQuery,
+      cleanPastedText,
+      document,
+      isApprovalAction,
+      options,
+      existingRequestExecution,
+      dbSession,
+    });
 
     const isPlanEdit = options?.action === "edit_plan";
 
-    // Reuse an existing execution instead of creating unnecessary records.
     let execution =
       existingRequestExecution ??
-      (options?.executionId && (!isPlanEdit || options.executeInWorker)
+      (options?.executionId && !isPlanEdit
         ? await researchExecutionRepository.findByExecutionId(
             options.executionId,
+            dbSession,
           )
         : null);
 
-    // Find the relevant plan version for an approval request.
     const approvalPlanVersionId =
       session.getPendingPlanVersionId() ?? session.getActivePlanVersionId();
 
@@ -154,10 +474,10 @@ class ResearchQueryService {
       execution = await researchExecutionRepository.findBySessionAndPlanVersion(
         session.getId().toString(),
         approvalPlanVersionId,
+        dbSession,
       );
     }
 
-    // Ensure the execution belongs to the resolved research session.
     if (
       execution &&
       execution.sessionId.toString() !== session.getId().toString()
@@ -168,85 +488,368 @@ class ResearchQueryService {
       );
     }
 
-    // Return the existing execution state when it is already running or completed.
     if (
       execution &&
-      !options?.executeInWorker &&
       (execution.status === "processing" || execution.status === "completed")
     ) {
+      await idempotencyRequestRepository.createRecord(
+        {
+          idempotencyKey,
+          userId,
+          sessionId: scopeSessionId,
+          operation,
+          requestHash,
+          executionId: execution.executionId,
+        },
+        dbSession,
+      );
+
       return {
-        accepted: true,
-        status: execution.status,
-        planApprovalStatus,
-        sessionId: session.getId().toString(),
-        executionId: execution.executionId,
-        requestId: execution.requestId,
+        alreadyActive: true,
+        responsePayload: {
+          accepted: true,
+          status: execution.status,
+          planApprovalStatus,
+          sessionId: session.getId().toString(),
+          executionId: execution.executionId,
+          requestId: execution.requestId,
+        },
       };
     }
 
-    // Workers must process an existing execution rather than create a new one.
-    if (!execution && options?.executeInWorker) {
+    if (!execution) {
+      const generatedExecutionId = options?.executionId ?? randomUUID();
+      const requestId = options?.requestId ?? generatedExecutionId;
+
+      execution = await researchExecutionRepository.createOrFind(
+        {
+          executionId: generatedExecutionId,
+          requestId,
+          sessionId: session.getId().toString(),
+        },
+        dbSession,
+      );
+    }
+
+    const executionId = execution.executionId;
+
+    const parentPlanExecution =
+      options?.action === "edit_plan" && session.getPendingPlanVersionId()
+        ? await researchExecutionRepository.findBySessionAndPlanVersion(
+            session.getId().toString(),
+            session.getPendingPlanVersionId()!,
+            dbSession,
+          )
+        : null;
+
+    const documentInput =
+      preloadedDocumentInput ??
+      execution.input?.document ??
+      parentPlanExecution?.input?.document ??
+      null;
+
+    if (
+      options?.action === "approve_plan" ||
+      options?.planApprovalStatus === "approved"
+    ) {
+      await researchQueryPlanService.approvePendingPlan(
+        session,
+        userId,
+        dbSession,
+      );
+
+      const activePlanVersionId = session.getActivePlanVersionId();
+      if (!activePlanVersionId) {
+        throw new AppError("Approved research plan could not be loaded.", 409);
+      }
+
+      const activePlanVersion = await researchPlanVersionRepository.findById(
+        activePlanVersionId,
+        dbSession,
+      );
+
+      if (!activePlanVersion) {
+        throw new AppError("Approved research plan was not found.", 404);
+      }
+
+      if (execution.planVersionId?.toString() !== activePlanVersionId) {
+        await researchExecutionRepository.setPlanVersion(
+          executionId,
+          activePlanVersionId,
+          dbSession,
+        );
+      }
+    }
+
+    const phase: ResearchWorkflowPhase =
+      planApprovalStatus === "approved"
+        ? "execute"
+        : planApprovalStatus === "edit_requested"
+          ? "replan"
+          : "plan";
+
+    const input: ResearchExecutionInput = {
+      query:
+        cleanQuery ??
+        execution.input?.query ??
+        parentPlanExecution?.input?.query ??
+        session.getInitialQuery(),
+      pastedText:
+        cleanPastedText ??
+        execution.input?.pastedText ??
+        parentPlanExecution?.input?.pastedText,
+      userPlanEdits: userPlanEdits ?? execution.input?.userPlanEdits,
+      planApprovalStatus,
+      phase,
+      conversationHistory,
+      document: documentInput,
+    };
+
+    await researchExecutionRepository.updateInput(executionId, input, dbSession);
+
+    if (
+      existingRequestExecution &&
+      (existingRequestExecution.status === "processing" ||
+        existingRequestExecution.status === "completed" ||
+        existingRequestExecution.status === "failed" ||
+        ((phase === "plan" || phase === "replan") &&
+          session.getStatus() === "awaiting_plan_approval"))
+    ) {
+      await idempotencyRequestRepository.createRecord(
+        {
+          idempotencyKey,
+          userId,
+          sessionId: scopeSessionId,
+          operation,
+          requestHash,
+          executionId,
+        },
+        dbSession,
+      );
+
+      return {
+        alreadyActive: true,
+        responsePayload: {
+          accepted: true,
+          status: existingRequestExecution.status,
+          planApprovalStatus,
+          sessionId: session.getId().toString(),
+          executionId,
+          requestId: execution.requestId,
+        },
+      };
+    }
+
+    await researchExecutionRepository.setExecutionStatus(
+      executionId,
+      "pending",
+      null,
+      dbSession,
+    );
+
+    // Insert IdempotencyRequest atomically inside the same transaction so
+    // concurrent duplicate inserts trigger error 11000 and roll back everything.
+    await idempotencyRequestRepository.createRecord(
+      {
+        idempotencyKey,
+        userId,
+        sessionId: scopeSessionId,
+        operation,
+        requestHash,
+        executionId,
+      },
+      dbSession,
+    );
+
+    return {
+      alreadyActive: false,
+      executionId,
+      phase,
+      retryCount: execution.retryCount ?? 0,
+      sessionId: session.getId().toString(),
+      requestId: execution.requestId,
+    };
+  }
+
+  private async resolveExistingIdempotencyRequest(
+    record: IIdempotencyRequest,
+    params: {
+      userId: string;
+      planApprovalStatus: PlanApprovalStatus;
+    },
+  ): Promise<unknown> {
+    const execution = await researchExecutionRepository.findByExecutionId(
+      record.executionId,
+    );
+
+    if (!execution) {
+      throw new AppError(
+        `Linked research execution "${record.executionId}" was not found.`,
+        404,
+      );
+    }
+
+    if (execution.status === "completed") {
+      const assistantMessage =
+        await researchMessageRepository.findAssistantResponseByExecutionId(
+          execution.executionId,
+        );
+
+      return {
+        accepted: true,
+        status: "completed",
+        planApprovalStatus:
+          execution.input?.planApprovalStatus ?? params.planApprovalStatus,
+        sessionId: execution.sessionId.toString(),
+        executionId: execution.executionId,
+        requestId: execution.requestId,
+        ...(execution.planVersionId
+          ? { planVersionId: execution.planVersionId.toString() }
+          : {}),
+        ...(assistantMessage
+          ? { answer: assistantMessage.getContent() }
+          : {}),
+      };
+    }
+
+    if (execution.status === "failed") {
+      try {
+        const retryResult = await researchExecutionService.retry(
+          params.userId,
+          execution.executionId,
+        );
+        const updatedExecution =
+          await researchExecutionRepository.findByExecutionId(
+            execution.executionId,
+          );
+
+        return {
+          accepted: true,
+          status: updatedExecution?.status ?? retryResult.status,
+          planApprovalStatus:
+            updatedExecution?.input?.planApprovalStatus ??
+            params.planApprovalStatus,
+          sessionId: execution.sessionId.toString(),
+          executionId: execution.executionId,
+          requestId: execution.requestId,
+        };
+      } catch (error: unknown) {
+        // Another concurrent instance may have already retried this failed execution via prepareRetry CAS.
+        const latestExecution =
+          await researchExecutionRepository.findByExecutionId(
+            execution.executionId,
+          );
+
+        if (
+          latestExecution &&
+          (latestExecution.status === "pending" ||
+            latestExecution.status === "processing" ||
+            latestExecution.status === "completed")
+        ) {
+          return {
+            accepted: true,
+            status: latestExecution.status,
+            planApprovalStatus:
+              latestExecution.input?.planApprovalStatus ??
+              params.planApprovalStatus,
+            sessionId: latestExecution.sessionId.toString(),
+            executionId: latestExecution.executionId,
+            requestId: latestExecution.requestId,
+          };
+        }
+
+        throw error;
+      }
+    }
+
+    return {
+      accepted: true,
+      status: execution.status,
+      planApprovalStatus:
+        execution.input?.planApprovalStatus ?? params.planApprovalStatus,
+      sessionId: execution.sessionId.toString(),
+      executionId: execution.executionId,
+      requestId: execution.requestId,
+    };
+  }
+
+  private async executeInWorkerWorkflow(params: {
+    userId: string;
+    cleanQuery: string | undefined;
+    cleanPastedText: string | undefined;
+    pastedTextSizeBytes: number;
+    document: ResearchDocumentFile | undefined;
+    conversationHistory: ChatMessage[];
+    planApprovalStatus: PlanApprovalStatus;
+    userPlanEdits: string | undefined;
+    options: ProcessResearchQueryOptions;
+  }): Promise<unknown> {
+    const {
+      userId,
+      cleanQuery,
+      cleanPastedText,
+      pastedTextSizeBytes,
+      document,
+      conversationHistory,
+      planApprovalStatus,
+      userPlanEdits,
+      options,
+    } = params;
+
+    const isApprovalAction =
+      options.action === "approve_plan" || options.action === "edit_plan";
+
+    const userMessageContent =
+      options.action === "approve_plan"
+        ? undefined
+        : options.action === "edit_plan"
+          ? userPlanEdits
+          : cleanQuery ||
+            cleanPastedText ||
+            (document ? `Uploaded document: ${document.originalname}` : undefined);
+
+    const session = await researchQuerySessionService.resolveSession({
+      userId,
+      userMessageContent,
+      cleanQuery,
+      cleanPastedText,
+      document,
+      isApprovalAction,
+      options,
+      existingRequestExecution: null,
+    });
+
+    const execution = options.executionId
+      ? await researchExecutionRepository.findByExecutionId(options.executionId)
+      : null;
+
+    if (!execution) {
       throw new AppError(
         `Research execution "${options.executionId ?? ""}" was not found.`,
         404,
       );
     }
 
-    // Create or retrieve an execution record for a new request.
-    if (!execution) {
-      const generatedExecutionId = options?.executionId ?? randomUUID();
-      const requestId =
-        options?.requestId ?? generatedExecutionId;
-
-      execution = await researchExecutionRepository.createOrFind({
-        executionId: generatedExecutionId,
-        requestId,
-        sessionId: session.getId().toString(),
-      });
-    }
-
-    const executionId = execution.executionId;
-
-    // Retrieve the parent execution when editing an existing plan.
-    const parentPlanExecution =
-      !options?.executeInWorker &&
-      options?.action === "edit_plan" &&
-      session.getPendingPlanVersionId()
-        ? await researchExecutionRepository.findBySessionAndPlanVersion(
-            session.getId().toString(),
-            session.getPendingPlanVersionId()!,
-          )
-        : null;
-
-    let executionResearchPlan = options?.researchPlan || [];
-
-    // Reuse previously uploaded document metadata when available.
-    let documentInput =
-      execution.input?.document ?? parentPlanExecution?.input?.document ?? null;
-
-    // Upload a new document to MinIO only when no previous reference exists.
-    if (document && !options?.executeInWorker && !documentInput) {
-      documentInput = await researchQueryDocumentService.uploadDocument(
-        userId,
-        executionId,
-        document,
+    if (execution.sessionId.toString() !== session.getId().toString()) {
+      throw new AppError(
+        "Research execution does not belong to this session.",
+        409,
       );
     }
 
+    let executionResearchPlan = options.researchPlan || [];
+
     if (
-      options?.action === "approve_plan" ||
-      options?.planApprovalStatus === "approved"
+      options.action === "approve_plan" ||
+      options.planApprovalStatus === "approved"
     ) {
-      // Approve the pending plan before starting research execution.
       await researchQueryPlanService.approvePendingPlan(session, userId);
 
       const activePlanVersionId = session.getActivePlanVersionId();
-
       if (!activePlanVersionId) {
         throw new AppError("Approved research plan could not be loaded.", 409);
       }
 
-      // Load the approved plan version from MongoDB.
       const activePlanVersion =
         await researchPlanVersionRepository.findById(activePlanVersionId);
 
@@ -254,15 +857,13 @@ class ResearchQueryService {
         throw new AppError("Approved research plan was not found.", 404);
       }
 
-      // Link the execution to the approved plan version when necessary.
       if (execution.planVersionId?.toString() !== activePlanVersionId) {
         await researchExecutionRepository.setPlanVersion(
-          executionId,
+          execution.executionId,
           activePlanVersionId,
         );
       }
 
-      // Convert stored plan steps into the format expected by the workflow.
       executionResearchPlan = activePlanVersion.getSteps().map((step) => ({
         id: step.stepId,
         title: step.title,
@@ -271,11 +872,10 @@ class ResearchQueryService {
         status: "pending",
       }));
     } else if (
-      options?.action === "edit_plan" &&
+      options.action === "edit_plan" &&
       executionResearchPlan.length === 0 &&
       session.getPendingPlanVersionId()
     ) {
-      // Load the existing pending plan when the user requests modifications.
       const pendingPlan = await researchPlanVersionRepository.findById(
         session.getPendingPlanVersionId()!,
       );
@@ -291,99 +891,6 @@ class ResearchQueryService {
       }
     }
 
-    if (!options?.executeInWorker) {
-      // Determine which workflow phase the background job should execute.
-      const phase =
-        planApprovalStatus === "approved"
-          ? "execute"
-          : planApprovalStatus === "edit_requested"
-            ? "replan"
-            : "plan";
-
-      // Prepare and persist the complete execution input for the worker.
-      const input: ResearchExecutionInput = {
-        query:
-          cleanQuery ??
-          execution.input?.query ??
-          parentPlanExecution?.input?.query ??
-          session.getInitialQuery(),
-        pastedText:
-          cleanPastedText ??
-          execution.input?.pastedText ??
-          parentPlanExecution?.input?.pastedText,
-        userPlanEdits: userPlanEdits ?? execution.input?.userPlanEdits,
-        planApprovalStatus,
-        phase,
-        conversationHistory,
-        document: documentInput,
-      };
-
-      await researchExecutionRepository.updateInput(executionId, input);
-
-      // Avoid scheduling duplicate jobs for an existing request.
-      if (existingRequestExecution) {
-        if (
-          existingRequestExecution.status === "processing" ||
-          existingRequestExecution.status === "completed" ||
-          existingRequestExecution.status === "failed" ||
-          ((phase === "plan" || phase === "replan") &&
-            session.getStatus() === "awaiting_plan_approval")
-        ) {
-          return {
-            accepted: true,
-            status: existingRequestExecution.status,
-            planApprovalStatus,
-            sessionId: session.getId().toString(),
-            executionId,
-            requestId: execution.requestId,
-          };
-        }
-      }
-
-      // Mark the execution as pending before adding it to BullMQ.
-      await researchExecutionRepository.setExecutionStatus(
-        executionId,
-        "pending",
-        null,
-      );
-
-      try {
-        // Enqueue the research workflow for asynchronous background processing.
-        await enqueueResearchWorkflow({
-          executionId,
-          phase,
-          retryCount: execution.retryCount ?? 0,
-        });
-      } catch (error: unknown) {
-        // Mark the execution as failed if the job cannot be scheduled.
-        await researchExecutionRepository.setExecutionStatus(
-          executionId,
-          "failed",
-          {
-            message:
-              error instanceof Error
-                ? `Research job could not be queued: ${error.message}`
-                : "Research job could not be queued.",
-            name: error instanceof Error ? error.name : undefined,
-            occurredAt: new Date(),
-          },
-        );
-
-        throw error;
-      }
-
-      // Return immediately while the worker processes the research request.
-      return {
-        accepted: true,
-        status: "pending",
-        planApprovalStatus,
-        sessionId: session.getId().toString(),
-        executionId,
-        requestId: execution.requestId,
-      };
-    }
-
-    // Execute the research workflow directly when already inside a worker.
     return researchQueryWorkerService.execute({
       userId,
       query: cleanQuery,
@@ -396,7 +903,7 @@ class ResearchQueryService {
       executionResearchPlan,
       session,
       execution,
-      executeInWorker: Boolean(options?.executeInWorker),
+      executeInWorker: true,
     });
   }
 }

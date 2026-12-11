@@ -1,4 +1,5 @@
 
+import type { ClientSession } from "mongoose";
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
@@ -129,6 +130,7 @@ class ResearchQueryPlanService {
   public async approvePendingPlan(
     session: ResearchSession,
     userId: string,
+    outerDbSession?: ClientSession,
   ): Promise<void> {
     const pendingPlanId = session.getPendingPlanVersionId();
 
@@ -137,8 +139,10 @@ class ResearchQueryPlanService {
       const activePlanVersionId = session.getActivePlanVersionId();
 
       if (activePlanVersionId) {
-        const activePlan =
-          await researchPlanVersionRepository.findById(activePlanVersionId);
+        const activePlan = await researchPlanVersionRepository.findById(
+          activePlanVersionId,
+          outerDbSession,
+        );
 
         if (activePlan?.getStatus() === "approved") return;
       }
@@ -149,8 +153,7 @@ class ResearchQueryPlanService {
       );
     }
 
-    // Approve the plan and update the session within one transaction.
-    await runInTransaction(async (dbSession) => {
+    const approveWork = async (dbSession: ClientSession) => {
       const pendingPlan =
         await researchPlanVersionRepository.findById(pendingPlanId, dbSession);
 
@@ -177,7 +180,14 @@ class ResearchQueryPlanService {
       // Set the approved plan as active in the research session.
       session.approvePlan(pendingPlanId);
       await researchSessionRepository.updateSession(session, dbSession);
-    });
+    };
+
+    // Approve the plan and update the session within one transaction.
+    if (outerDbSession) {
+      await approveWork(outerDbSession);
+    } else {
+      await runInTransaction(approveWork);
+    }
   }
 }
 

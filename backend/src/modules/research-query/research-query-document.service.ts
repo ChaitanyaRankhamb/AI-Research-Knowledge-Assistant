@@ -12,7 +12,7 @@ export interface ResearchDocumentInput {
 class ResearchQueryDocumentService {
   public async uploadDocument(
     userId: string,
-    executionId: string,
+    executionId: string | undefined,
     document: {
       originalname: string;
       mimetype: string;
@@ -39,16 +39,22 @@ class ResearchQueryDocumentService {
       )}`,
     );
 
-    // Mark the execution as failed if MinIO upload fails.
+    // Mark the execution as failed when an execution record already exists.
     if (!fileUploadResult.success) {
-      await researchExecutionRepository.setExecutionStatus(
-        executionId,
-        "failed",
-        {
-          message: fileUploadResult.message,
-          occurredAt: new Date(),
-        },
-      );
+      if (executionId) {
+        const existingExecution =
+          await researchExecutionRepository.findByExecutionId(executionId);
+        if (existingExecution) {
+          await researchExecutionRepository.setExecutionStatus(
+            executionId,
+            "failed",
+            {
+              message: fileUploadResult.message,
+              occurredAt: new Date(),
+            },
+          );
+        }
+      }
 
       throw new Error(
         `Failed to upload document to MinIO: ${fileUploadResult.message}`,
@@ -70,14 +76,20 @@ class ResearchQueryDocumentService {
     ) {
       const message =
         "Document upload completed without valid MinIO object metadata.";
-      await researchExecutionRepository.setExecutionStatus(
-        executionId,
-        "failed",
-        {
-          message,
-          occurredAt: new Date(),
-        },
-      );
+      if (executionId) {
+        const existingExecution =
+          await researchExecutionRepository.findByExecutionId(executionId);
+        if (existingExecution) {
+          await researchExecutionRepository.setExecutionStatus(
+            executionId,
+            "failed",
+            {
+              message,
+              occurredAt: new Date(),
+            },
+          );
+        }
+      }
       throw new Error(message);
     }
 

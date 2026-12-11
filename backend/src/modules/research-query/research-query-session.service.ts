@@ -1,4 +1,4 @@
-
+import type { ClientSession } from "mongoose";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
@@ -24,6 +24,7 @@ class ResearchQuerySessionService {
     isApprovalAction: boolean;
     options: ResolveResearchSessionOptions | undefined;
     existingRequestExecution: ResearchExecution | null;
+    dbSession?: ClientSession;
   }): Promise<ResearchSession> {
     const {
       userId,
@@ -34,7 +35,13 @@ class ResearchQuerySessionService {
       isApprovalAction,
       options,
       existingRequestExecution,
+      dbSession: outerDbSession,
     } = params;
+
+    const withSession = <T>(
+      work: (session: ClientSession) => Promise<T>,
+    ): Promise<T> =>
+      outerDbSession ? work(outerDbSession) : runInTransaction(work);
 
     // Resolve the session ID from the request or existing execution.
     const existingSessionId =
@@ -53,8 +60,10 @@ class ResearchQuerySessionService {
       existingSessionId &&
       (options?.executeInWorker || existingRequestExecution)
     ) {
-      const existingSession =
-        await researchSessionRepository.findById(existingSessionId);
+      const existingSession = await researchSessionRepository.findById(
+        existingSessionId,
+        outerDbSession,
+      );
 
       // Ensure the session exists and belongs to the requesting user.
       if (
@@ -71,6 +80,7 @@ class ResearchQuerySessionService {
     if (options?.sessionId) {
       const existingSession = await researchSessionRepository.findById(
         options.sessionId,
+        outerDbSession,
       );
 
       // Prevent users from accessing sessions they do not own.
@@ -86,23 +96,33 @@ class ResearchQuerySessionService {
         const sessionId = existingSession.getId().toString();
 
         // Atomically save the message and update the session metadata.
-        await runInTransaction(async (dbSession) => {
-          await researchMessageRepository.createMessage(
-            {
-              sessionId,
-              userId,
-              sequence: await researchMessageRepository.getNextSequence(
+        await withSession(async (dbSession) => {
+          const duplicateMessage = options.executionId
+            ? await researchMessageRepository.findUserMessageByExecutionId(
                 sessionId,
+                options.executionId,
                 dbSession,
-              ),
-              role: "user",
-              content: userMessageContent,
-              executionId: options.executionId,
-            },
-            dbSession,
-          );
+              )
+            : null;
 
-          existingSession.incrementMessageCount();
+          if (!duplicateMessage) {
+            await researchMessageRepository.createMessage(
+              {
+                sessionId,
+                userId,
+                sequence: await researchMessageRepository.getNextSequence(
+                  sessionId,
+                  dbSession,
+                ),
+                role: "user",
+                content: userMessageContent,
+                executionId: options.executionId,
+              },
+              dbSession,
+            );
+
+            existingSession.incrementMessageCount();
+          }
 
           // Update the session status when planning or editing a plan.
           if (!isApprovalAction || options.action === "edit_plan") {
@@ -137,7 +157,7 @@ class ResearchQuerySessionService {
     const title = initialMessage.slice(0, 80) || "Research session";
 
     // Atomically create the session and its initial user message.
-    return runInTransaction(async (dbSession) => {
+    return withSession(async (dbSession) => {
       const newSession = await researchSessionRepository.createSession(
         {
           userId,

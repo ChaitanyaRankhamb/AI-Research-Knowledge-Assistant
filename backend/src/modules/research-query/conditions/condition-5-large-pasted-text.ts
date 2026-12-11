@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { buildDeterministicQdrantPointId } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -27,7 +28,9 @@ const handleLargePastedText: ResearchConditionHandler = async ({
     `Condition 5: Large pasted text (${(pastedTextSizeBytes / (1024 * 1024)).toFixed(2)} MB) -> Running LangGraph RAG with ingestionNode (${planApprovalStatus})...`,
   );
 
-  const docId = randomUUID();
+  const docId = executionId
+    ? buildDeterministicQdrantPointId(`doc:${executionId}`)
+    : randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",
     documentMode: "ingest",

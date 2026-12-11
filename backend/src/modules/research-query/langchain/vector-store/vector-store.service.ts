@@ -78,6 +78,16 @@ export class VectorStoreService {
   }
 
   /**
+   * Persists pre-built VectorDocumentRecord items directly (used by crash-resilient Qdrant node).
+   */
+  public async storeRecords(
+    records: VectorDocumentRecord[],
+  ): Promise<void> {
+    if (!records || records.length === 0) return;
+    await this.repository.saveChunks(records);
+  }
+
+  /**
    * Retrieves semantically relevant document chunks matching a user research query.
    *
    * 1. Embeds the user query text using the embedding model.

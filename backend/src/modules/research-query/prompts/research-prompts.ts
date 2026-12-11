@@ -25,7 +25,7 @@ export const RESEARCH_SYSTEM_PROMPT = `You are a Senior AI Research and Knowledg
    - Use Markdown tables for comparisons, feature matrices, or trade-offs.
    - Use bullet points for key takeaways, requirements, phases, or pros/cons.
 5. **Citations & Evidence Attribution**:
-   - For live web sources: Integrate interactive markdown links: \`[Source Title](URL)\` inline or in an enumerated Sources section.
+   - For live web sources: Cite inline using compact Markdown links \`[Source Title or Domain](URL)\` directly next to supported claims. Do not emit raw \`[Web Source #N]\` labels when a URL is available, and do not append a separate enumerated Sources section at the end unless explicitly requested.
    - For uploaded documents: Cite using \`[Document: <fileName>]\` or \`[Document: <fileName>, Page X]\`.
    - For pasted text: Cite using \`[Pasted Text]\`.
    - Never fabricate URLs. Only use URLs explicitly provided in verified web sources.
