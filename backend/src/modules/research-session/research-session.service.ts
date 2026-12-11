@@ -1,6 +1,7 @@
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
+import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import { removeSessionNamingJob } from "../../queues/session-naming.queue";
 import { runInTransaction } from "../../database/mongo/transaction";
@@ -111,9 +112,19 @@ class ResearchSessionService {
     await this.getOwnedSession(userId, sessionId);
 
     await runInTransaction(async (dbSession) => {
+      const executionIds =
+        await researchExecutionRepository.findExecutionIdsBySessionId(
+          sessionId,
+          dbSession,
+        );
       await researchMessageRepository.deleteBySessionId(sessionId, dbSession);
       await researchPlanVersionRepository.deleteBySessionId(sessionId, dbSession);
       await researchExecutionRepository.deleteBySessionId(sessionId, dbSession);
+      await idempotencyRequestRepository.deleteBySessionOrExecutions(
+        sessionId,
+        executionIds,
+        dbSession,
+      );
 
       const deleted = await researchSessionRepository.deleteSession(sessionId, dbSession);
       if (!deleted) {
