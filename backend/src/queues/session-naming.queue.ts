@@ -41,6 +41,16 @@ export function getSessionNamingQueue(): Queue<SessionNamingJobData> {
   return queue;
 }
 
+export async function getSessionNamingJobState(
+  sessionId: string,
+): Promise<string | null> {
+  const job = await getSessionNamingQueue().getJob(
+    `session-name-${sessionId}`,
+  );
+  if (!job) return null;
+  return await job.getState();
+}
+
 export async function enqueueSessionNaming(
   data: SessionNamingJobData,
 ): Promise<void> {
@@ -54,13 +64,27 @@ export async function enqueueSessionNaming(
   const existing = await queue.getJob(jobId);
 
   if (existing) {
+    const state = await existing.getState();
+
     // Retry the existing job if its previous execution failed.
-    if ((await existing.getState()) === "failed") {
+    if (state === "failed") {
       await existing.retry("failed");
+      return;
     }
 
-    // Avoid adding another job for the same session.
-    return;
+    // Keep waiting/active/delayed jobs deduplicated.
+    if (
+      state === "active" ||
+      state === "waiting" ||
+      state === "delayed" ||
+      state === "prioritized" ||
+      state === "waiting-children"
+    ) {
+      return;
+    }
+
+    // Remove stale completed/unknown jobs so a stuck session can be re-queued cleanly.
+    await existing.remove();
   }
 
   // Add a new session-naming job to the queue.
