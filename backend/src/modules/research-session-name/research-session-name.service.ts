@@ -5,9 +5,56 @@ import { llmService } from "../research-query/llm/llm.service";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
 import { userRepository } from "../../database/mongo/user/userModelRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
-import { enqueueSessionNaming } from "../../queues/session-naming.queue";
+import {
+  enqueueSessionNaming,
+  getSessionNamingJobState,
+} from "../../queues/session-naming.queue";
 
-class ResearchSessionNameService {
+const STALE_PROCESSING_MS = 3 * 60 * 1000;
+const IN_FLIGHT_JOB_STATES = new Set([
+  "active",
+  "waiting",
+  "delayed",
+  "prioritized",
+  "waiting-children",
+]);
+
+export interface ResearchSessionNameDeps {
+  findUserById: typeof userRepository.findUserById;
+  findSessionById: typeof researchSessionRepository.findById;
+  setGeneratedNameStatus: typeof researchSessionRepository.setGeneratedNameStatus;
+  saveGeneratedName: typeof researchSessionRepository.saveGeneratedName;
+  enqueueSessionNaming: typeof enqueueSessionNaming;
+  getSessionNamingJobState: typeof getSessionNamingJobState;
+}
+
+export class ResearchSessionNameService {
+  private readonly deps: ResearchSessionNameDeps;
+
+  constructor(deps: Partial<ResearchSessionNameDeps> = {}) {
+    this.deps = {
+      findUserById:
+        deps.findUserById ??
+        userRepository.findUserById.bind(userRepository),
+      findSessionById:
+        deps.findSessionById ??
+        researchSessionRepository.findById.bind(researchSessionRepository),
+      setGeneratedNameStatus:
+        deps.setGeneratedNameStatus ??
+        researchSessionRepository.setGeneratedNameStatus.bind(
+          researchSessionRepository,
+        ),
+      saveGeneratedName:
+        deps.saveGeneratedName ??
+        researchSessionRepository.saveGeneratedName.bind(
+          researchSessionRepository,
+        ),
+      enqueueSessionNaming: deps.enqueueSessionNaming ?? enqueueSessionNaming,
+      getSessionNamingJobState:
+        deps.getSessionNamingJobState ?? getSessionNamingJobState,
+    };
+  }
+
   public async enqueueName(
     userId: string,
     sessionId: string,
@@ -17,13 +64,13 @@ class ResearchSessionNameService {
     }
 
     // Verify that the requesting user exists.
-    const user = await userRepository.findUserById(userId);
+    const user = await this.deps.findUserById(userId);
     if (!user) {
       throw new AppError("User not found", 404);
     }
 
     // Fetch the session and verify that it belongs to the requesting user.
-    const session = await researchSessionRepository.findById(sessionId);
+    const session = await this.deps.findSessionById(sessionId);
     if (!session || session.getUserId().toString() !== userId) {
       throw new AppError("Research session not found", 404);
     }
@@ -36,13 +83,21 @@ class ResearchSessionNameService {
       };
     }
 
-    // Avoid enqueueing another job while name generation is in progress.
+    // Only skip re-queueing if BullMQ actually has an active/waiting job and it isn't stale.
     if (session.getGeneratedNameStatus() === "processing") {
-      return { status: "processing" };
+      const jobState = await this.deps.getSessionNamingJobState(sessionId);
+      const elapsedMs = Date.now() - session.getUpdatedAt().getTime();
+      if (
+        jobState &&
+        IN_FLIGHT_JOB_STATES.has(jobState) &&
+        elapsedMs < STALE_PROCESSING_MS
+      ) {
+        return { status: "processing" };
+      }
     }
 
     // Mark the name-generation request as pending before adding it to the queue.
-    const statusUpdated = await researchSessionRepository.setGeneratedNameStatus(
+    const statusUpdated = await this.deps.setGeneratedNameStatus(
       sessionId,
       "pending",
     );
@@ -52,10 +107,10 @@ class ResearchSessionNameService {
 
     try {
       // Add the session-naming job for background processing by BullMQ.
-      await enqueueSessionNaming({ sessionId, userId });
+      await this.deps.enqueueSessionNaming({ sessionId, userId });
     } catch (error: unknown) {
       // Mark the request as failed if the job could not be added to Redis.
-      await researchSessionRepository.setGeneratedNameStatus(
+      await this.deps.setGeneratedNameStatus(
         sessionId,
         "failed",
         error instanceof Error ? error.message : String(error),
@@ -72,13 +127,13 @@ class ResearchSessionNameService {
     sessionId: string,
   ): Promise<string> {
     // Verify that the user exists before generating the session name.
-    const user = await userRepository.findUserById(userId);
+    const user = await this.deps.findUserById(userId);
     if (!user) {
       throw new AppError("User not found", 404);
     }
 
     // Fetch the session and verify ownership before accessing its query.
-    const session = await researchSessionRepository.findById(sessionId);
+    const session = await this.deps.findSessionById(sessionId);
     if (!session || session.getUserId().toString() !== userId) {
       throw new AppError("Research session not found", 404);
     }
@@ -106,15 +161,12 @@ class ResearchSessionNameService {
     }
 
     // Save the generated name in MongoDB.
-    const saved = await researchSessionRepository.saveGeneratedName(
-      sessionId,
-      generatedName,
-    );
+    const saved = await this.deps.saveGeneratedName(sessionId, generatedName);
 
     // Handle cases where the processing lease was lost before saving.
     if (!saved) {
       // Check whether another worker has already saved the generated name.
-      const current = await researchSessionRepository.findById(sessionId);
+      const current = await this.deps.findSessionById(sessionId);
       if (current?.getGeneratedName()) {
         return current.getGeneratedName()!;
       }
