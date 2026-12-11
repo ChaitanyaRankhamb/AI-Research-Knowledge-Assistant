@@ -1,18 +1,21 @@
+
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   type ResearchPlanStep,
   type ResearchStateType,
   GeneratedResearchPlanSchema,
   type GeneratedResearchPlan,
-} from "../../research-state";
-import { llmService, type LlmService } from "../../llm/llm.service";
+} from "../../../research-state";
+import { llmService, type LlmService } from "../../../llm/llm.service";
 import { sanitizePlanTasks } from "./planner.node.js";
-import { logWorkflowError } from "../../../../utils/api-error-handler";
+import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
+// Rebuilds the research plan using the user's feedback and existing plan.
 export async function replanNode(
   state: ResearchStateType,
   llm: LlmService = llmService,
 ): Promise<Partial<ResearchStateType>> {
+  // Get the current plan and user's requested changes.
   const currentPlan = state.researchPlan || [];
   const userEdits = state.userPlanEdits?.trim() || "Please refine the plan.";
 
@@ -20,6 +23,7 @@ export async function replanNode(
     `[LangGraph Node: replanNode] Remaking plan based on user feedback: "${userEdits}" (iteration ${state.planIterationCount || 1})...`,
   );
 
+  // Convert the existing plan into text for the LLM prompt.
   const formattedExistingPlan = currentPlan
     .map(
       (s) =>
@@ -27,6 +31,7 @@ export async function replanNode(
     )
     .join("\n");
 
+  // Define the rules the LLM must follow when revising the plan.
   const systemMessage = new SystemMessage(
     `You are an expert research planner. The user has reviewed your research plan and provided feedback/edits.
 Your task is to revise, remake, or adjust the research plan according to the user's requests while maintaining clear, logically ordered tasks and dependency relationships ("dependsOn").
@@ -37,6 +42,7 @@ Rules:
 3. Independent tasks should have dependsOn: [] so they can run concurrently in parallel.`,
   );
 
+  // Provide the research topic, existing plan, and user feedback.
   const humanMessage = new HumanMessage(
     `Research topic:
 ${state.query || "Analyze the supplied document."}
@@ -50,6 +56,7 @@ User Feedback & Requested Edits:
 Generate the revised, dependency-aware research plan.`,
   );
 
+  // Ask the LLM to generate a structured revised plan.
   let structuredPlan: GeneratedResearchPlan | undefined;
   try {
     structuredPlan = await llm.generateStructured(
@@ -57,6 +64,7 @@ Generate the revised, dependency-aware research plan.`,
       GeneratedResearchPlanSchema,
     );
   } catch (error: unknown) {
+    // Log the failure and continue with the existing plan as fallback.
     const formatted = logWorkflowError("replanNode", error, {
       query: state.query,
       userEdits,
@@ -69,6 +77,7 @@ Generate the revised, dependency-aware research plan.`,
     );
   }
 
+  // Use the revised plan if valid; otherwise reset the existing tasks to pending.
   const finalPlan: ResearchPlanStep[] =
     structuredPlan?.tasks && structuredPlan.tasks.length >= 3
       ? sanitizePlanTasks(structuredPlan.tasks)
@@ -83,6 +92,7 @@ Generate the revised, dependency-aware research plan.`,
     finalPlan.map((s) => `${s.id} (dependsOn: [${(s.dependsOn || []).join(", ")}]): ${s.title}`),
   );
 
+  // Save the revised plan, request approval, clear edits, and increment the iteration.
   return {
     researchPlan: finalPlan,
     planApprovalStatus: "awaiting_approval",

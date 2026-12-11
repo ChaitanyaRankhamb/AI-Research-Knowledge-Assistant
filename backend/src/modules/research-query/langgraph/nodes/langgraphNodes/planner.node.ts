@@ -1,13 +1,15 @@
+
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   type ResearchPlanStep,
   type ResearchStateType,
   GeneratedResearchPlanSchema,
   type GeneratedResearchPlan,
-} from "../../research-state";
-import { llmService, type LlmService } from "../../llm/llm.service";
-import { logWorkflowError } from "../../../../utils/api-error-handler";
+} from "../../../research-state";
+import { llmService, type LlmService } from "../../../llm/llm.service";
+import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
+// Creates a predefined research plan when LLM plan generation fails.
 export function createFallbackPlan(): ResearchPlanStep[] {
   const tasks = [
     {
@@ -40,6 +42,7 @@ export function createFallbackPlan(): ResearchPlanStep[] {
     },
   ];
 
+  // Assign the same creation timestamp and pending status to every task.
   const now = new Date().toISOString();
   return tasks.map((task) => ({
     ...task,
@@ -49,8 +52,8 @@ export function createFallbackPlan(): ResearchPlanStep[] {
 }
 
 /**
- * Normalizes raw task objects into strictly-sequenced ResearchPlanStep items
- * with sanitized dependencies and runtime metadata.
+ * Converts raw LLM tasks into valid ResearchPlanStep objects.
+ * Also assigns IDs and removes invalid dependencies.
  */
 export function sanitizePlanTasks(
   rawTasks: Array<{
@@ -64,15 +67,18 @@ export function sanitizePlanTasks(
   const validIds = new Set<string>();
   const now = new Date().toISOString();
 
+  // Process each task and assign a consistent ID based on its position.
   for (const [index, item] of rawTasks.entries()) {
     const assignedId = `step-${index + 1}`;
     validIds.add(assignedId);
 
+    // Keep only dependencies that refer to previously defined tasks.
     const sanitizedDependsOn = (item.dependsOn || []).filter(
       (dep): dep is string =>
         typeof dep === "string" && validIds.has(dep) && dep !== assignedId,
     );
 
+    // Create a normalized research task with its initial status.
     plan.push({
       id: assignedId,
       title: item.title.trim(),
@@ -87,9 +93,11 @@ export function sanitizePlanTasks(
 }
 
 /**
- * Backward-compatible plan parser for string responses if needed.
+ * Parses a JSON string response into research plan tasks.
+ * Kept for backward compatibility.
  */
 export function parsePlan(rawResponse: string): ResearchPlanStep[] | undefined {
+  // Remove Markdown code fences before parsing the JSON.
   const cleanedJson = rawResponse
     .replace(/```json/gi, "")
     .replace(/```/g, "")
@@ -97,15 +105,20 @@ export function parsePlan(rawResponse: string): ResearchPlanStep[] | undefined {
 
   try {
     const parsed: unknown = JSON.parse(cleanedJson);
+
+    // Accept plans containing between 3 and 6 tasks.
     if (!Array.isArray(parsed) || parsed.length < 3 || parsed.length > 6) {
       return undefined;
     }
+
+    // Sanitize the parsed tasks before returning the plan.
     return sanitizePlanTasks(parsed as Parameters<typeof sanitizePlanTasks>[0]);
   } catch {
     return undefined;
   }
 }
 
+// Generates a dependency-aware research plan using the LLM.
 export async function plannerNode(
   state: ResearchStateType,
   llm: LlmService = llmService,
@@ -114,6 +127,7 @@ export async function plannerNode(
     `[LangGraph Node: plannerNode] Creating dependency-aware research tasks for "${state.query || "[Document Analysis]"}"...`,
   );
 
+  // Define the LLM's role and instructions for creating the research plan.
   const systemMessage = new SystemMessage(
     `You are an ace research planner. Decompose the research topic into 4 or 5 substantive research tasks.
 Each task will be investigated by an AI analyst using uploaded document context, pasted text, and live web search before a final synthesis.
@@ -124,6 +138,7 @@ Make the tasks substantive, specific, and logically sequenced.
 Do not include tasks about database setup, vector indexing, or generating the final answer.`,
   );
 
+  // Provide the research question and document information to the LLM.
   const humanMessage = new HumanMessage(
     `Research topic / question:
 ${state.query || "Analyze the supplied document."}
@@ -136,11 +151,13 @@ Create the dependency-aware research plan.`,
 
   let structuredPlan: GeneratedResearchPlan | undefined;
   try {
+    // Generate a structured plan using the predefined schema.
     structuredPlan = await llm.generateStructured(
       [systemMessage, humanMessage],
       GeneratedResearchPlanSchema,
     );
   } catch (error: unknown) {
+    // Log the error and continue with the fallback plan if generation fails.
     const formatted = logWorkflowError("plannerNode", error, {
       query: state.query,
       documentMode: state.documentMode,
@@ -153,9 +170,12 @@ Create the dependency-aware research plan.`,
   }
 
   let researchPlan: ResearchPlanStep[];
+
+  // Use the generated plan when it contains at least three tasks.
   if (structuredPlan?.tasks && structuredPlan.tasks.length >= 3) {
     researchPlan = sanitizePlanTasks(structuredPlan.tasks);
   } else {
+    // Use the predefined plan when the generated plan is invalid.
     console.warn(
       "[LangGraph Node: plannerNode] The LLM returned an invalid research plan; using standard fallback.",
     );
@@ -167,6 +187,7 @@ Create the dependency-aware research plan.`,
     researchPlan.map((s) => `${s.id} (dependsOn: [${s.dependsOn.join(", ")}]): ${s.title}`),
   );
 
+  // Save the plan and wait for user approval before execution.
   return {
     researchPlan,
     planApprovalStatus: "awaiting_approval",

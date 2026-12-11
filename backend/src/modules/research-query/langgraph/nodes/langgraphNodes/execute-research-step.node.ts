@@ -1,3 +1,4 @@
+
 import {
   AIMessage,
   HumanMessage,
@@ -10,20 +11,20 @@ import {
   type ResearchStateType,
   type SearchResultItem,
   updatePlanSteps,
-} from "../../research-state";
-import { llmService, type LlmService } from "../../llm/llm.service";
-import { tavilySearchService } from "../../search/tavily-search.service";
-import { logWorkflowError, WorkflowError } from "../../../../utils/api-error-handler";
-import { researchExecutionRepository } from "../../../../database/mongo/research-execution/researchExecutionModelRepo";
+} from "../../../research-state";
+import { llmService, type LlmService } from "../../../llm/llm.service";
+import { tavilySearchService } from "../../../search/tavily-search.service";
+import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
+import { researchExecutionRepository } from "../../../../../database/mongo/research-execution/researchExecutionModelRepo";
 import {
   restoreResearchPlanSteps,
   toResearchExecutionError,
-} from "../../../../entities/research-execution/researchExecution";
-import { AppError } from "../../../../Error/appError";
+} from "../../../../../entities/research-execution/researchExecution";
+import { AppError } from "../../../../../Error/appError";
 
 /**
- * Formats findings only from the prerequisite tasks that the current task depends on,
- * or all completed tasks if no explicit dependency is declared.
+ * Collects findings from completed prerequisite tasks.
+ * If no dependencies are defined, it uses all other completed tasks.
  */
 function formatRelevantFindings(
   step: ResearchPlanStep,
@@ -34,6 +35,7 @@ function formatRelevantFindings(
       ? new Set(step.dependsOn)
       : new Set(allSteps.filter((s) => s.id !== step.id).map((s) => s.id));
 
+  // Include only completed tasks that the current task depends on.
   return allSteps
     .filter((s) => s.status === "completed" && s.result && targetIds.has(s.id))
     .map(
@@ -44,7 +46,8 @@ function formatRelevantFindings(
 }
 
 /**
- * Executes a single research task using the LLM with direct/retrieved evidence, live web search, and prerequisite findings.
+ * Executes one research task using web search, document context,
+ * previous task findings, and the LLM.
  */
 async function executeSingleTask(
   step: ResearchPlanStep,
@@ -61,10 +64,11 @@ async function executeSingleTask(
     `[LangGraph Node: executeConcurrentResearchStepsNode] Researching task "${step.title}" (${step.id}) [dependsOn: [${(step.dependsOn || []).join(", ")}]]...`,
   );
 
-  // Perform targeted web search for documentation, current developments, or external knowledge
+  // Build a search query using the main research question and task title.
   const searchQuery = `${state.query || ""} ${step.title}`.trim();
   let webResults: SearchResultItem[] = [];
   try {
+    // Fetch relevant web sources for the current research task.
     webResults = await tavilySearchService.search(searchQuery, 3);
   } catch (error: unknown) {
     const formatted = logWorkflowError(`executeTask:${step.id}:Tavily`, error, {
@@ -79,7 +83,7 @@ async function executeSingleTask(
     });
   }
 
-  // if webEvidence are return then pass them in web evidence
+  // Format search results so the LLM can use them as evidence.
   const webEvidence =
     webResults.length > 0
       ? `<web_evidence>\n${webResults
@@ -90,7 +94,7 @@ async function executeSingleTask(
           .join("\n\n")}\n</web_evidence>`
       : "";
 
-// a message type used to define role, instructions and behavious of AI models.
+  // Define the LLM's role and instructions for this research task.
   const systemMessage = new SystemMessage(
     `You are a careful, rigorous research analyst working through a research plan.
 Synthesize and analyze information directly in clear, informative markdown text.
@@ -101,7 +105,7 @@ For external or web-based claims, reference the web source title and URL from th
 Return concise, substantive findings that can be synthesized into the final answer. Do not write the final user-facing answer yet.`,
   );
 
-  // convert conversation messages into langchain message object & store them into historyMessages
+  // Restore conversation history as LangChain message objects.
   const historyMessages: BaseMessage[] = (state.conversationHistory || []).map(
     (turn) =>
       turn.role === "assistant"
@@ -111,18 +115,22 @@ Return concise, substantive findings that can be synthesized into the final answ
           : new HumanMessage(turn.content),
   );
 
+  // Get findings from completed tasks that this task depends on.
   const relevantFindings = formatRelevantFindings(step, currentPlan);
 
+  // Include the full document when using direct document mode.
   const directContext =
     state.documentMode === "direct" && state.document?.content
       ? `<document_context fileName="${state.document.fileName}">\n${state.document.content}\n</document_context>`
       : "";
 
+  // Include retrieved chunks when using document ingestion mode.
   const retrievedEvidence =
     state.documentMode === "ingest"
       ? `<retrieved_evidence>\n${(state.retrievedChunks || []).join("\n\n") || "No relevant evidence was retrieved."}\n</retrieved_evidence>`
       : "";
 
+  // Combine the research question, task details, and available evidence.
   const humanMessage = new HumanMessage(
     `Research question:
 ${state.query || "Analyze the supplied document."}
@@ -140,6 +148,7 @@ Investigate and provide substantive findings for this task in markdown text. Do 
 
   let result: string;
   try {
+    // Generate research findings using the LLM.
     result = await llm.generateResponse([
       systemMessage,
       ...historyMessages,
@@ -155,7 +164,7 @@ Investigate and provide substantive findings for this task in markdown text. Do 
     throw new WorkflowError(formatted);
   }
 
-  // Fallback retry if model returned empty content
+  // Retry with a simpler prompt if the LLM returns empty content.
   if (!result || !result.trim()) {
     console.warn(
       `[LangGraph Node: executeConcurrentResearchStepsNode] Task "${step.title}" (${step.id}) returned empty output; executing direct fallback prompt...`,
@@ -177,12 +186,14 @@ Investigate and provide substantive findings for this task in markdown text. Do 
     }
   }
 
+  // Stop execution if both the main and fallback prompts return empty content.
   if (!result || !result.trim()) {
     throw new Error(
       `[LangGraph] Research task "${step.title}" returned an empty result.`,
     );
   }
 
+  // Keep a short preview of the result for execution tracking.
   const outputSnippet =
     result.length > 400 ? `${result.slice(0, 397)}...` : result;
 
@@ -199,16 +210,18 @@ Investigate and provide substantive findings for this task in markdown text. Do 
 }
 
 /**
- * Executes a list of tasks with controlled concurrency to prevent exceeding API burst rate limits.
+ * Runs multiple tasks with a fixed number of concurrent workers.
  */
 async function executeTasksWithConcurrency<T, R>(
   items: T[],
   concurrencyLimit: number,
   taskFn: (item: T) => Promise<R>,
 ): Promise<PromiseSettledResult<R>[]> {
+  // Store each task result at its original index.
   const results: PromiseSettledResult<R>[] = new Array(items.length);
   let currentIndex = 0;
 
+  // Each worker picks the next available task until all tasks are processed.
   async function worker(): Promise<void> {
     while (currentIndex < items.length) {
       const idx = currentIndex++;
@@ -216,11 +229,13 @@ async function executeTasksWithConcurrency<T, R>(
         const val = await taskFn(items[idx]);
         results[idx] = { status: "fulfilled", value: val };
       } catch (err) {
+        // Store failures instead of stopping the other workers.
         results[idx] = { status: "rejected", reason: err };
       }
     }
   }
 
+  // Create workers without exceeding the configured concurrency limit.
   const poolSize = Math.max(1, Math.min(concurrencyLimit, items.length));
   const workers = Array.from({ length: poolSize }, () => worker());
   await Promise.all(workers);
@@ -228,27 +243,36 @@ async function executeTasksWithConcurrency<T, R>(
 }
 
 /**
- * Concurrent DAG Execution Node:
- * Identifies independent pending steps and executes them concurrently with controlled concurrency.
- * Runs in topological dependency waves until all steps are completed.
+ * Executes research tasks according to their dependencies.
+ * Independent tasks run concurrently in separate execution waves.
  */
 export async function executeConcurrentResearchStepsNode(
   state: ResearchStateType,
   llm: LlmService = llmService,
 ): Promise<Partial<ResearchStateType>> {
   const executionId = state.executionId;
+
+  // Reuse the existing worker ID or generate one for this execution.
   const workerId = state.executionWorkerId ?? randomUUID();
+
+  // Prepare the research plan and default missing statuses to pending.
   let workingPlan: ResearchPlanStep[] = (state.researchPlan || []).map((s) => ({
     ...s,
     status: s.status || "pending",
   }));
 
+  // Start with search results already available in the graph state.
   const allSearchResults: SearchResultItem[] = [...(state.searchResults || [])];
 
   if (executionId) {
+    // Ensure MongoDB has records for all research steps.
     await researchExecutionRepository.ensureSteps(executionId, workingPlan);
+
+    // Restore previously saved step statuses and results after a retry.
     const storedSteps = await researchExecutionRepository.getSteps(executionId);
     workingPlan = restoreResearchPlanSteps(workingPlan, storedSteps);
+
+    // Reuse search results from previously completed steps.
     allSearchResults.push(
       ...storedSteps
         .filter((step) => step.status === "completed")
@@ -262,19 +286,21 @@ export async function executeConcurrentResearchStepsNode(
 
   let waveIndex = 1;
 
+  // Continue until every research step is completed.
   while (workingPlan.some((s) => s.status !== "completed")) {
+    // Collect IDs of tasks that have already completed.
     const completedIds = new Set(
       workingPlan.filter((s) => s.status === "completed").map((s) => s.id),
     );
 
-    // Find all pending steps whose dependencies are ALL completed
+    // Find pending tasks whose dependencies are all completed.
     let readySteps = workingPlan.filter(
       (s) =>
         s.status === "pending" &&
         (s.dependsOn || []).every((depId) => completedIds.has(depId)),
     );
 
-    // Guard against circular or invalid dependencies: take first pending if none are ready
+    // Handle cases where invalid or circular dependencies block execution.
     if (readySteps.length === 0) {
       const remainingPending = workingPlan.find((s) => s.status === "pending");
       if (!remainingPending) {
@@ -291,29 +317,34 @@ export async function executeConcurrentResearchStepsNode(
       readySteps.map((s) => s.id),
     );
 
-    // Mark current wave as in_progress
+    // Mark the selected tasks as in progress.
     workingPlan = updatePlanSteps(
       workingPlan,
       readySteps.map((s) => ({ id: s.id, status: "in_progress" as const })),
     );
 
-    // Execute independent steps with controlled concurrency (max 2 parallel workers) to avoid API burst rate limits
+    // Run independent tasks with a maximum of two concurrent workers.
     const settledResults = await executeTasksWithConcurrency(
       readySteps,
       2,
       async (step) => {
         if (!executionId) {
+          // Execute directly when MongoDB execution tracking is not enabled.
           return executeSingleTask(step, workingPlan, state, llm);
         }
 
+        // Claim the step to prevent another worker from executing it simultaneously.
         const claimed = await researchExecutionRepository.claimStep(
           executionId,
           step.id,
           workerId,
         );
+
         if (!claimed) {
+          // Reuse the stored result if another attempt already completed this step.
           const current = (await researchExecutionRepository.getSteps(executionId))
             .find((stored) => stored.stepId === step.id);
+
           if (current?.status === "completed" && current.result) {
             return {
               id: step.id,
@@ -323,12 +354,14 @@ export async function executeConcurrentResearchStepsNode(
               searchResults: current.searchResults ?? [],
             };
           }
+
           throw new AppError(
             `Research step "${step.id}" could not be claimed because another worker owns it.`,
             409,
           );
         }
 
+        // Extend the step lease periodically while the task is running.
         const heartbeat = setInterval(() => {
           void researchExecutionRepository
             .heartbeatStep(executionId, step.id, workerId)
@@ -348,7 +381,10 @@ export async function executeConcurrentResearchStepsNode(
         }, 30_000);
 
         try {
+          // Execute the task after successfully claiming it.
           const result = await executeSingleTask(step, workingPlan, state, llm);
+
+          // Persist the task result and search sources in MongoDB.
           await researchExecutionRepository.completeStep(
             executionId,
             step.id,
@@ -361,6 +397,7 @@ export async function executeConcurrentResearchStepsNode(
           );
           return result;
         } catch (error: unknown) {
+          // Save the failure details so the task can be retried later.
           await researchExecutionRepository.failStep(
             executionId,
             step.id,
@@ -369,22 +406,25 @@ export async function executeConcurrentResearchStepsNode(
           );
           throw error;
         } finally {
+          // Stop the heartbeat when the task finishes or fails.
           clearInterval(heartbeat);
         }
       },
     );
 
+    // Keep only successfully completed task results from this wave.
     const waveResults = settledResults.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     );
 
+    // Collect web sources returned by the completed tasks.
     for (const res of waveResults) {
       if (res.searchResults && res.searchResults.length > 0) {
         allSearchResults.push(...res.searchResults);
       }
     }
 
-    // Mark completed with results
+    // Update the plan with the results of successfully completed tasks.
     workingPlan = updatePlanSteps(
       workingPlan,
       waveResults.map((res) => ({
@@ -395,6 +435,7 @@ export async function executeConcurrentResearchStepsNode(
       })),
     );
 
+    // Stop the workflow if any task in the current wave failed.
     const failures = settledResults.filter(
       (r): r is PromiseRejectedResult => r.status === "rejected",
     );
@@ -409,10 +450,11 @@ export async function executeConcurrentResearchStepsNode(
       throw firstError;
     }
 
+    // Move to the next dependency wave.
     waveIndex++;
   }
 
-  // Deduplicate search results by URL or title
+  // Remove duplicate search sources using their URL or title.
   const seenUrls = new Set<string>();
   const dedupedSearchResults: SearchResultItem[] = [];
   for (const item of allSearchResults) {
@@ -427,11 +469,12 @@ export async function executeConcurrentResearchStepsNode(
     `[LangGraph Node: executeConcurrentResearchStepsNode] All ${workingPlan.length} research tasks completed across ${waveIndex - 1} wave(s). Collected ${dedupedSearchResults.length} web search source(s).`,
   );
 
+  // Return the updated plan and deduplicated search results to the graph.
   return {
     researchPlan: workingPlan,
     searchResults: dedupedSearchResults,
   };
 }
 
-// Backward-compatible export
+// Keep the previous export name available for existing imports.
 export const executeResearchStepNode = executeConcurrentResearchStepsNode;

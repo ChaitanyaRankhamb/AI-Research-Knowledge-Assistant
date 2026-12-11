@@ -4,18 +4,18 @@ import {
   type VectorStoreService,
 } from "../../langchain/vector-store/vector-store.service";
 import type { ResearchStateType } from "../../research-state";
-import { plannerNode } from "./planner.node.js";
-import { replanNode } from "./replan.node.js";
-import { generateAnswerNode } from "./generate-answer.node.js";
+import { plannerNode } from "./langgraphNodes/planner.node.js";
+import { replanNode } from "./langgraphNodes/replan.node.js";
+import { generateAnswerNode } from "./langgraphNodes/generate-answer.node.js";
 import {
   executeConcurrentResearchStepsNode,
   executeResearchStepNode,
-} from "./execute-research-step.node.js";
-import { prepareResearchStepNode } from "./prepare-research-step.node.js";
-import { ingestionNode } from "./ingestion.node.js";
-import { retrievalNode } from "./retrieval.node.js";
-import { routeByDocumentMode } from "./route-by-document-mode";
-import { routeAfterResearchStep } from "./route-after-research-step";
+} from "./langgraphNodes/execute-research-step.node.js";
+import { prepareResearchStepNode } from "./langgraphNodes/prepare-research-step.node.js";
+import { ingestionNode } from "./ingestionNodes/ingestion.node.js";
+import { retrievalNode } from "./langgraphNodes/retrieval.node.js";
+import { routeByDocumentMode } from "./langgraphNodes/route-by-document-mode";
+import { routeAfterResearchStep } from "./langgraphNodes/route-after-research-step";
 
 export class ResearchGraphNodes {
   constructor(
