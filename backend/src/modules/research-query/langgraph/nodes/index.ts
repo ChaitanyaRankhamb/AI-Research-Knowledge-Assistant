@@ -1,8 +1,8 @@
-import { llmService, type LlmService } from "../../llm/llm.service";
+import { llmProvider, type LlmPort } from "../../llm";
 import {
-  vectorStoreService,
-  type VectorStoreService,
-} from "../../langchain/vector-store/vector-store.service";
+  vectorStoreProvider,
+  type VectorStorePort,
+} from "../../langchain/vector-store";
 import {
   webSearchProvider,
   type WebSearchPort,
@@ -23,8 +23,9 @@ import { routeAfterResearchStep } from "./langgraphNodes/route-after-research-st
 
 export class ResearchGraphNodes {
   constructor(
-    private readonly llm: LlmService = llmService,
-    private readonly vectorStore: VectorStoreService = vectorStoreService,
+    // Inject provider-agnostic ports so LangGraph nodes stay decoupled from vendors.
+    private readonly llm: LlmPort = llmProvider,
+    private readonly vectorStore: VectorStorePort = vectorStoreProvider,
     // Inject the web search port so providers (Tavily, Brave, mocks) are swappable.
     private readonly webSearch: WebSearchPort = webSearchProvider,
   ) {}

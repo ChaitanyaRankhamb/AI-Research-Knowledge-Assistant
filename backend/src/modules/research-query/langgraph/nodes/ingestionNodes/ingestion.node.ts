@@ -1,6 +1,6 @@
 
 import { randomUUID } from "node:crypto";
-import { buildDeterministicQdrantPointId } from "../../../../../database/mongo/chunk-storage/chunkStorageModelRepo";
+import { buildDeterministicPointId } from "../../../langchain/vector-store";
 import {
   DocumentLoader,
   type ResearchDocumentFile,
@@ -73,11 +73,11 @@ export async function ingestionNode(
   // Reuse the execution ID for retries; otherwise generate a new ingestion ID.
   const ingestionId = state.executionId || randomUUID();
 
-  // Reuse the existing document ID or generate a deterministic ID for Qdrant.
+  // Reuse the existing document ID or generate a deterministic ID for vector storage.
   const documentId =
     state.document?.documentId ||
     (state.executionId
-      ? buildDeterministicQdrantPointId(`doc:${state.executionId}`)
+      ? buildDeterministicPointId(`doc:${state.executionId}`)
       : randomUUID());
 
   // Resolve document metadata from the existing state or uploaded file.

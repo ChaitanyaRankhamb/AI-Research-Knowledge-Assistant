@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { buildDeterministicQdrantPointId } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
+import { buildDeterministicPointId } from "../langchain/vector-store";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -28,7 +28,7 @@ const handleLargeDocumentSmallPastedText: ResearchConditionHandler =
     }
 
     const initialDocId = executionId
-      ? buildDeterministicQdrantPointId(`doc:${executionId}`)
+      ? buildDeterministicPointId(`doc:${executionId}`)
       : randomUUID();
     const augmentedQuery = query
       ? `${query}\n\nContext Notes:\n${pastedText}`

@@ -1,5 +1,4 @@
 import { ClientSession } from "mongoose";
-import { createHash } from "node:crypto";
 import type { ChunkMetadata } from "../../../modules/research-query/langchain/text-splitter";
 import {
   ChunkStorageModel,
@@ -34,24 +33,6 @@ export function buildDeterministicChunkId(
   chunkIndex: number,
 ): string {
   return `${documentId}:${documentVersion}:${chunkIndex}`;
-}
-
-/**
- * Generates a deterministic UUID string compatible with Qdrant point ID requirements
- * from an arbitrary deterministic seed (e.g. ingestionId + chunkId).
- */
-export function buildDeterministicQdrantPointId(seed: string): string {
-  const hash = createHash("sha256").update(seed).digest("hex");
-  // Format 128-bit slice as RFC 4122 v4/v5-shaped UUID so Qdrant accepts it reliably.
-  const part1 = hash.slice(0, 8);
-  const part2 = hash.slice(8, 12);
-  const part3 = `5${hash.slice(13, 16)}`;
-  const variantNibble = ((parseInt(hash.slice(16, 17), 16) & 0x3) | 0x8).toString(
-    16,
-  );
-  const part4 = `${variantNibble}${hash.slice(17, 20)}`;
-  const part5 = hash.slice(20, 32);
-  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
 }
 
 export class MongoChunkStorageRepository {

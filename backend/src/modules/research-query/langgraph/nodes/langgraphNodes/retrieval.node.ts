@@ -1,20 +1,21 @@
 
 import {
-  vectorStoreService,
-  type VectorStoreService,
-} from "../../../langchain/vector-store/vector-store.service";
+  vectorStoreProvider,
+  type VectorStorePort,
+} from "../../../langchain/vector-store";
 import type { ResearchStateType } from "../../../research-state";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
 
-// Retrieves relevant document chunks from Qdrant based on the research query.
+// Retrieves relevant document chunks from the vector store based on the research query.
 export async function retrievalNode(
   state: ResearchStateType,
-  vectorStore: VectorStoreService = vectorStoreService,
+  vectorStore: VectorStorePort = vectorStoreProvider,
 ): Promise<Partial<ResearchStateType>> {
+  const storeName = vectorStore.providerName;
   // Get the document ID to restrict retrieval to the uploaded document.
   const documentId = state.document?.documentId;
   console.log(
-    `[LangGraph Node: retrievalNode] Retrieving relevant chunks for query: "${state.query}" (documentId: ${documentId || "global"})...`,
+    `[LangGraph Node: retrievalNode] Retrieving relevant chunks from ${storeName} for query: "${state.query}" (documentId: ${documentId || "global"})...`,
   );
 
   // Use the query or available document information to build a search query.
@@ -53,7 +54,7 @@ export async function retrievalNode(
   });
 
   console.log(
-    `[LangGraph Node: retrievalNode] Retrieved ${retrievedChunks.length} matching chunk(s) from Qdrant.`,
+    `[LangGraph Node: retrievalNode] Retrieved ${retrievedChunks.length} matching chunk(s) from ${storeName}.`,
   );
 
   // Store the retrieved evidence in LangGraph state.

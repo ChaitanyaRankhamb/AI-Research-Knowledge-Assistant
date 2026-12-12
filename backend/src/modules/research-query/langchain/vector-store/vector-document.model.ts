@@ -2,7 +2,7 @@ import * as z from "zod";
 import type { ChunkMetadata } from "../text-splitter";
 
 /**
- * Zod validation schema for a single vector document record in Qdrant.
+ * Zod validation schema for a single vector document record.
  */
 export const VectorDocumentRecordSchema = z.object({
   id: z.string().uuid().or(z.string()),

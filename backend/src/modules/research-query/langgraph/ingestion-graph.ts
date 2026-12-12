@@ -27,14 +27,14 @@ import {
   type TextSplitterService,
 } from "../langchain/text-splitter";
 import {
-  vectorStoreService,
-  type VectorStoreService,
-} from "../langchain/vector-store/vector-store.service";
+  vectorStoreProvider,
+  type VectorStorePort,
+} from "../langchain/vector-store";
 import { fileService, type FileService } from "../minio/file.service";
 import { extractDocumentNode } from "./nodes/ingestionNodes/extract-document.node.js";
 import { splitIntoChunksNode } from "./nodes/ingestionNodes/split-into-chunks.node.js";
 import { processEmbeddingsNode } from "./nodes/ingestionNodes/process-embeddings.node.js";
-import { storeInQdrantNode } from "./nodes/ingestionNodes/store-in-qdrant.node.js";
+import { storeVectorsNode } from "./nodes/ingestionNodes/store-vectors.node.js";
 
 // Defines the data shared between all four ingestion nodes.
 export const IngestionGraphState = Annotation.Root({
@@ -98,7 +98,8 @@ export interface IngestionGraphDependencies {
   documentLoader: Pick<DocumentLoader, "loadDocument">;
   textSplitter: Pick<TextSplitterService, "splitDocuments">;
   embeddingService: Pick<EmbeddingPort, "embedBatch">;
-  vectorStore: Pick<VectorStoreService, "storeRecords">;
+  vectorStore: Pick<VectorStorePort, "storeRecords"> &
+    Partial<Pick<VectorStorePort, "providerName">>;
   runTransaction: typeof runInTransaction;
 }
 
@@ -134,7 +135,7 @@ export class IngestionGraphWorkflow {
       documentLoader: deps.documentLoader ?? documentLoader,
       textSplitter: deps.textSplitter ?? textSplitterService,
       embeddingService: deps.embeddingService ?? embeddingProvider,
-      vectorStore: deps.vectorStore ?? vectorStoreService,
+      vectorStore: deps.vectorStore ?? vectorStoreProvider,
       runTransaction: deps.runTransaction ?? runInTransaction,
     };
 
@@ -178,9 +179,9 @@ export class IngestionGraphWorkflow {
       .addNode("processEmbeddings", (state) =>
         processEmbeddingsNode(state, this.deps, this.config),
       )
-      // Step 4: Store successfully embedded chunks in Qdrant.
+      // Step 4: Store successfully embedded chunks in the vector store.
       .addNode("storeInQdrant", (state) =>
-        storeInQdrantNode(state, this.deps, this.config),
+        storeVectorsNode(state, this.deps, this.config),
       )
       // Connect nodes to execute them sequentially.
       .addEdge(START, "extractDocument")

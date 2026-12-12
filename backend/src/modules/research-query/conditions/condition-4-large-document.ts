@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { buildDeterministicQdrantPointId } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
+import { buildDeterministicPointId } from "../langchain/vector-store";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
@@ -23,7 +23,7 @@ const handleLargeDocument: ResearchConditionHandler = async ({
 
   // Derive a deterministic documentId from executionId so retries always reference the same chunks/vectors.
   const initialDocId = executionId
-    ? buildDeterministicQdrantPointId(`doc:${executionId}`)
+    ? buildDeterministicPointId(`doc:${executionId}`)
     : randomUUID();
   const graphResult = await researchGraphWorkflow.run({
     query: query || "",

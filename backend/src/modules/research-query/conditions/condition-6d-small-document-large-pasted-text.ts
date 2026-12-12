@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { buildDeterministicQdrantPointId } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
+import { buildDeterministicPointId } from "../langchain/vector-store";
 import { documentLoader } from "../langchain/document-loader";
 import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
@@ -29,7 +29,7 @@ const handleSmallDocumentLargePastedText: ResearchConditionHandler =
 
     const extractedDocText = await documentLoader.extractRawText(document);
     const pastedDocId = executionId
-      ? buildDeterministicQdrantPointId(`doc:${executionId}`)
+      ? buildDeterministicPointId(`doc:${executionId}`)
       : randomUUID();
 
     const graphResult = await researchGraphWorkflow.run({
