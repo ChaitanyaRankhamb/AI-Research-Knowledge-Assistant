@@ -1,7 +1,7 @@
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { Types } from "mongoose";
 import { AppError } from "../../Error/appError";
-import { llmService } from "../research-query/llm/llm.service";
+import { llmProvider, type LlmPort } from "../research-query/llm";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
 import { userRepository } from "../../database/mongo/user/userModelRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
@@ -26,6 +26,7 @@ export interface ResearchSessionNameDeps {
   saveGeneratedName: typeof researchSessionRepository.saveGeneratedName;
   enqueueSessionNaming: typeof enqueueSessionNaming;
   getSessionNamingJobState: typeof getSessionNamingJobState;
+  llm: LlmPort;
 }
 
 export class ResearchSessionNameService {
@@ -52,6 +53,8 @@ export class ResearchSessionNameService {
       enqueueSessionNaming: deps.enqueueSessionNaming ?? enqueueSessionNaming,
       getSessionNamingJobState:
         deps.getSessionNamingJobState ?? getSessionNamingJobState,
+      // Inject LlmPort so session naming works with any LLM adapter.
+      llm: deps.llm ?? llmProvider,
     };
   }
 
@@ -138,8 +141,8 @@ export class ResearchSessionNameService {
       throw new AppError("Research session not found", 404);
     }
 
-    // Generate a meaningful session name using the LLM and system prompt.
-    const response = await llmService.generateResponse(
+    // Generate a meaningful session name using the injected LLM port.
+    const response = await this.deps.llm.generateResponse(
       [
         new SystemMessage(RESEARCH_SESSION_NAME_SYSTEM_PROMPT),
         new HumanMessage(session.getInitialQuery()),

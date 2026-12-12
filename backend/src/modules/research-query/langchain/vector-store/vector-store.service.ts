@@ -1,6 +1,9 @@
 import { Document } from "@langchain/core/documents";
-import type { EmbeddedDocumentChunk } from "../embedding.service";
-import { embeddingService } from "../embedding.service";
+import {
+  embeddingProvider,
+  type EmbeddedDocumentChunk,
+  type EmbeddingPort,
+} from "../embedding";
 import type { ChunkMetadata } from "../text-splitter";
 import {
   VectorStoreRepository,
@@ -28,9 +31,15 @@ export interface VectorStoreResult {
  */
 export class VectorStoreService {
   private readonly repository: VectorStoreRepository;
+  private readonly embedding: EmbeddingPort;
 
-  constructor(repository: VectorStoreRepository = vectorStoreRepository) {
+  constructor(
+    repository: VectorStoreRepository = vectorStoreRepository,
+    // Inject EmbeddingPort so query embedding works with any embedding provider.
+    embedding: EmbeddingPort = embeddingProvider,
+  ) {
     this.repository = repository;
+    this.embedding = embedding;
   }
 
   /**
@@ -113,8 +122,8 @@ export class VectorStoreService {
       `[VectorStoreService] Searching similar chunks for query: "${cleanQuery}" (topK: ${topK})...`,
     );
 
-    // 1. Generate query vector embedding
-    const queryVector = await embeddingService.embedQuery(cleanQuery);
+    // 1. Generate query vector embedding via the injected embedding port.
+    const queryVector = await this.embedding.embedQuery(cleanQuery);
 
     // 2. Perform ANN cosine similarity search in Qdrant
     return await this.searchSimilarByVector(queryVector, topK, filter);

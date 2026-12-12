@@ -12,7 +12,7 @@ import {
   type SearchResultItem,
   updatePlanSteps,
 } from "../../../research-state";
-import { llmService, type LlmService } from "../../../llm/llm.service";
+import { llmProvider, type LlmPort } from "../../../llm";
 import {
   webSearchProvider,
   type WebSearchPort,
@@ -56,7 +56,7 @@ async function executeSingleTask(
   step: ResearchPlanStep,
   currentPlan: ResearchPlanStep[],
   state: ResearchStateType,
-  llm: LlmService,
+  llm: LlmPort,
   // Accept WebSearchPort so tasks stay decoupled from any specific search vendor.
   webSearch: WebSearchPort,
 ): Promise<{
@@ -257,7 +257,7 @@ async function executeTasksWithConcurrency<T, R>(
  */
 export async function executeConcurrentResearchStepsNode(
   state: ResearchStateType,
-  llm: LlmService = llmService,
+  llm: LlmPort = llmProvider,
   webSearch: WebSearchPort = webSearchProvider,
 ): Promise<Partial<ResearchStateType>> {
   const executionId = state.executionId;

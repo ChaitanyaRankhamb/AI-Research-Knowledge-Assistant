@@ -3,14 +3,14 @@ import {
   type ResearchStateType,
   type ChatMessage,
 } from "../../../research-state";
-import { llmService, type LlmService } from "../../../llm/llm.service";
+import { llmProvider, type LlmPort } from "../../../llm";
 import { buildPromptForState } from "../../../prompts/research-prompts";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
 
 // Generates the final research answer after all research tasks are completed.
 export async function generateAnswerNode(
   state: ResearchStateType,
-  llm: LlmService = llmService,
+  llm: LlmPort = llmProvider,
 ): Promise<Partial<ResearchStateType>> {
 
   // Check whether every research task has been completed successfully.

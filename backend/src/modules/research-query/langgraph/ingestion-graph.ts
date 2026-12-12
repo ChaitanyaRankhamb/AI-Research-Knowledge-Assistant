@@ -18,7 +18,10 @@ import {
   type DocumentLoader,
   type ResearchDocumentFile,
 } from "../langchain/document-loader";
-import { embeddingService, type EmbeddingService } from "../langchain/embedding.service";
+import {
+  embeddingProvider,
+  type EmbeddingPort,
+} from "../langchain/embedding";
 import {
   textSplitterService,
   type TextSplitterService,
@@ -94,7 +97,7 @@ export interface IngestionGraphDependencies {
   fileService: Pick<FileService, "getDocumentBuffer">;
   documentLoader: Pick<DocumentLoader, "loadDocument">;
   textSplitter: Pick<TextSplitterService, "splitDocuments">;
-  embeddingService: Pick<EmbeddingService, "embedBatch">;
+  embeddingService: Pick<EmbeddingPort, "embedBatch">;
   vectorStore: Pick<VectorStoreService, "storeRecords">;
   runTransaction: typeof runInTransaction;
 }
@@ -130,7 +133,7 @@ export class IngestionGraphWorkflow {
       fileService: deps.fileService ?? fileService,
       documentLoader: deps.documentLoader ?? documentLoader,
       textSplitter: deps.textSplitter ?? textSplitterService,
-      embeddingService: deps.embeddingService ?? embeddingService,
+      embeddingService: deps.embeddingService ?? embeddingProvider,
       vectorStore: deps.vectorStore ?? vectorStoreService,
       runTransaction: deps.runTransaction ?? runInTransaction,
     };

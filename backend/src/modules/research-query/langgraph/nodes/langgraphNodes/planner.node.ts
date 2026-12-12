@@ -6,7 +6,7 @@ import {
   GeneratedResearchPlanSchema,
   type GeneratedResearchPlan,
 } from "../../../research-state";
-import { llmService, type LlmService } from "../../../llm/llm.service";
+import { llmProvider, type LlmPort } from "../../../llm";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
 // Creates a predefined research plan when LLM plan generation fails.
@@ -121,7 +121,7 @@ export function parsePlan(rawResponse: string): ResearchPlanStep[] | undefined {
 // Generates a dependency-aware research plan using the LLM.
 export async function plannerNode(
   state: ResearchStateType,
-  llm: LlmService = llmService,
+  llm: LlmPort = llmProvider,
 ): Promise<Partial<ResearchStateType>> {
   console.log(
     `[LangGraph Node: plannerNode] Creating dependency-aware research tasks for "${state.query || "[Document Analysis]"}"...`,

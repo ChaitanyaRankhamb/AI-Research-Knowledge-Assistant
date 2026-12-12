@@ -6,14 +6,14 @@ import {
   GeneratedResearchPlanSchema,
   type GeneratedResearchPlan,
 } from "../../../research-state";
-import { llmService, type LlmService } from "../../../llm/llm.service";
+import { llmProvider, type LlmPort } from "../../../llm";
 import { sanitizePlanTasks } from "./planner.node.js";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
 // Rebuilds the research plan using the user's feedback and existing plan.
 export async function replanNode(
   state: ResearchStateType,
-  llm: LlmService = llmService,
+  llm: LlmPort = llmProvider,
 ): Promise<Partial<ResearchStateType>> {
   // Get the current plan and user's requested changes.
   const currentPlan = state.researchPlan || [];

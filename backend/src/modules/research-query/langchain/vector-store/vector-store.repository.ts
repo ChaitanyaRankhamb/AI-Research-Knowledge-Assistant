@@ -6,8 +6,15 @@ import type {
   VectorSearchResult,
 } from "./vector-document.model";
 import type { ChunkMetadata } from "../text-splitter";
+import { embeddingProvider } from "../embedding";
 
 dotenv.config();
+
+export interface VectorStoreRepositoryOptions {
+  defaultVectorSize?: number;
+  client?: QdrantClient;
+  collectionName?: string;
+}
 
 /**
  * Step 4 (Data Access Layer): Qdrant Vector Store Repository
@@ -18,34 +25,46 @@ dotenv.config();
 export class VectorStoreRepository {
   private readonly client: QdrantClient;
   private readonly collectionName: string;
+  private readonly defaultVectorSize: number;
   private isCollectionInitialized = false;
 
-  constructor() {
-    const url = process.env.QDRANT_URL;
-    if (!url) {
-      throw new Error("QDRANT_URL is not set");
+  constructor(options: VectorStoreRepositoryOptions = {}) {
+    // Derive default vector size from the active embedding adapter instead of hardcoding.
+    this.defaultVectorSize =
+      options.defaultVectorSize ?? embeddingProvider.dimensions;
+
+    if (options.client) {
+      this.client = options.client;
+    } else {
+      const url = process.env.QDRANT_URL;
+      if (!url) {
+        throw new Error("QDRANT_URL is not set");
+      }
+
+      const apiKey = process.env.QDRANT_API_KEY;
+      if (!apiKey) {
+        throw new Error("QDRANT_API_KEY is not set");
+      }
+
+      this.client = new QdrantClient({
+        url,
+        apiKey,
+        checkCompatibility: false,
+      });
     }
 
-    const apiKey = process.env.QDRANT_API_KEY;
-    if (!apiKey) {
-      throw new Error("QDRANT_API_KEY is not set");
-    }
-
-    this.client = new QdrantClient({
-      url,
-      apiKey,
-      checkCompatibility: false,
-    });
-
-    const collectionName = process.env.QDRANT_COLLECTION_NAME;
+    const collectionName =
+      options.collectionName ?? process.env.QDRANT_COLLECTION_NAME;
     if (!collectionName) {
       throw new Error("QDRANT_COLLECTION_NAME is not set");
     }
-    
+
     this.collectionName = collectionName;
   }
 
-  public async ensureCollectionExists(vectorSize = 3072): Promise<void> {
+  public async ensureCollectionExists(
+    vectorSize: number = this.defaultVectorSize,
+  ): Promise<void> {
     if (this.isCollectionInitialized) return;
 
     try {
