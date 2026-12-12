@@ -13,7 +13,10 @@ import {
   updatePlanSteps,
 } from "../../../research-state";
 import { llmService, type LlmService } from "../../../llm/llm.service";
-import { tavilySearchService } from "../../../search/tavily-search.service";
+import {
+  webSearchProvider,
+  type WebSearchPort,
+} from "../../../search";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
 import { researchExecutionRepository } from "../../../../../database/mongo/research-execution/researchExecutionModelRepo";
 import {
@@ -54,6 +57,8 @@ async function executeSingleTask(
   currentPlan: ResearchPlanStep[],
   state: ResearchStateType,
   llm: LlmService,
+  // Accept WebSearchPort so tasks stay decoupled from any specific search vendor.
+  webSearch: WebSearchPort,
 ): Promise<{
   id: string;
   result: string;
@@ -68,18 +73,22 @@ async function executeSingleTask(
   const searchQuery = `${state.query || ""} ${step.title}`.trim();
   let webResults: SearchResultItem[] = [];
   try {
-    // Fetch relevant web sources for the current research task.
-    webResults = await tavilySearchService.search(searchQuery, 3);
+    // Fetch relevant web sources via the injected search provider adapter.
+    webResults = await webSearch.search(searchQuery, { maxResults: 3 });
   } catch (error: unknown) {
-    const formatted = logWorkflowError(`executeTask:${step.id}:Tavily`, error, {
-      stepId: step.id,
-      stepTitle: step.title,
-      searchQuery,
-    });
+    const formatted = logWorkflowError(
+      `executeTask:${step.id}:${webSearch.providerName}`,
+      error,
+      {
+        stepId: step.id,
+        stepTitle: step.title,
+        searchQuery,
+      },
+    );
     throw new WorkflowError({
       ...formatted,
-      service: "Tavily",
-      message: `Tavily search failed: ${formatted.message}`,
+      service: webSearch.providerName,
+      message: `${webSearch.providerName} search failed: ${formatted.message}`,
     });
   }
 
@@ -249,6 +258,7 @@ async function executeTasksWithConcurrency<T, R>(
 export async function executeConcurrentResearchStepsNode(
   state: ResearchStateType,
   llm: LlmService = llmService,
+  webSearch: WebSearchPort = webSearchProvider,
 ): Promise<Partial<ResearchStateType>> {
   const executionId = state.executionId;
 
@@ -330,7 +340,7 @@ export async function executeConcurrentResearchStepsNode(
       async (step) => {
         if (!executionId) {
           // Execute directly when MongoDB execution tracking is not enabled.
-          return executeSingleTask(step, workingPlan, state, llm);
+          return executeSingleTask(step, workingPlan, state, llm, webSearch);
         }
 
         // Claim the step to prevent another worker from executing it simultaneously.
@@ -382,7 +392,13 @@ export async function executeConcurrentResearchStepsNode(
 
         try {
           // Execute the task after successfully claiming it.
-          const result = await executeSingleTask(step, workingPlan, state, llm);
+          const result = await executeSingleTask(
+            step,
+            workingPlan,
+            state,
+            llm,
+            webSearch,
+          );
 
           // Persist the task result and search sources in MongoDB.
           await researchExecutionRepository.completeStep(

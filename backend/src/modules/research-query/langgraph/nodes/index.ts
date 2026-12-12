@@ -3,6 +3,10 @@ import {
   vectorStoreService,
   type VectorStoreService,
 } from "../../langchain/vector-store/vector-store.service";
+import {
+  webSearchProvider,
+  type WebSearchPort,
+} from "../../search";
 import type { ResearchStateType } from "../../research-state";
 import { plannerNode } from "./langgraphNodes/planner.node.js";
 import { replanNode } from "./langgraphNodes/replan.node.js";
@@ -21,6 +25,8 @@ export class ResearchGraphNodes {
   constructor(
     private readonly llm: LlmService = llmService,
     private readonly vectorStore: VectorStoreService = vectorStoreService,
+    // Inject the web search port so providers (Tavily, Brave, mocks) are swappable.
+    private readonly webSearch: WebSearchPort = webSearchProvider,
   ) {}
 
   public plannerNode(state: ResearchStateType) {
@@ -40,11 +46,11 @@ export class ResearchGraphNodes {
   }
 
   public executeConcurrentResearchStepsNode(state: ResearchStateType) {
-    return executeConcurrentResearchStepsNode(state, this.llm);
+    return executeConcurrentResearchStepsNode(state, this.llm, this.webSearch);
   }
 
   public executeResearchStepNode(state: ResearchStateType) {
-    return executeResearchStepNode(state, this.llm);
+    return executeResearchStepNode(state, this.llm, this.webSearch);
   }
 
   public routeAfterResearchStep(state: ResearchStateType) {

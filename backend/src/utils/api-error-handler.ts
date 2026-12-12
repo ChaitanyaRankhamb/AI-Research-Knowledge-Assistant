@@ -5,8 +5,20 @@
  * and detailed diagnostic messages instead of masking them behind generic 500 errors.
  */
 
+export type ApiServiceName =
+  | "GoogleGemini"
+  | "Tavily"
+  | "Brave"
+  | "WebSearch"
+  | "Qdrant"
+  | "Embedding"
+  | "LangGraph"
+  | "System"
+  // Allow dynamic search adapter providerName values without losing union autocomplete.
+  | (string & {});
+
 export interface FormattedApiError {
-  service: "GoogleGemini" | "Tavily" | "Qdrant" | "Embedding" | "LangGraph" | "System";
+  service: ApiServiceName;
   node?: string;
   statusCode: number;
   message: string;
@@ -85,6 +97,8 @@ export function parseApiError(error: unknown, contextNode?: string): FormattedAp
       }
     } else if (msgLower.includes("tavily") || nameLower.includes("tavily")) {
       service = "Tavily";
+    } else if (msgLower.includes("brave") || nameLower.includes("brave")) {
+      service = "Brave";
     } else if (
       msgLower.includes("qdrant") ||
       nameLower.includes("qdrant") ||
