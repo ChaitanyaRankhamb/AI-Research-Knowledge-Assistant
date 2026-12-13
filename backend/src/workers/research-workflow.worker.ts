@@ -1,6 +1,7 @@
 import { Job, UnrecoverableError } from "bullmq";
+import { researchSessionRepo } from "../database";
+import type { IResearchSessionRepository } from "../entities/research-session/researchSessionRepo";
 import { researchExecutionRepository } from "../database/mongo/research-execution/researchExecutionModelRepo";
-import { researchSessionRepository } from "../database/mongo/research-session/researchSessionModelRepo";
 import { toResearchExecutionError } from "../entities/research-execution/researchExecution";
 import { AppError } from "../Error/appError";
 import type { ResearchSession } from "../entities/research-session/researchSession";
@@ -11,8 +12,13 @@ import { researchQueryService } from "../modules/research-query/research-query.s
 import type { ResearchWorkflowJobData } from "../queues/research-workflow.queue";
 
 
-export async function processResearchWorkflow(
+export interface ResearchWorkflowWorkerDeps {
+  sessions: Pick<IResearchSessionRepository, "findById" | "updateSession">;
+}
+
+export async function processResearchWorkflowJob(
   job: Job<ResearchWorkflowJobData>,
+  deps: ResearchWorkflowWorkerDeps = { sessions: researchSessionRepo },
 ): Promise<void> {
   // Extract execution ID and workflow phase from the queued job.
   const { executionId, phase } = job.data;
@@ -42,10 +48,8 @@ export async function processResearchWorkflow(
       );
     }
 
-    // Retrieve the associated research session from MongoDB.
-    session = await researchSessionRepository.findById(
-      execution.sessionId.toString(),
-    );
+    // Retrieve the associated research session through IResearchSessionRepository.
+    session = await deps.sessions.findById(execution.sessionId.toString());
 
     // Stop processing if the associated session no longer exists.
     if (!session) {
@@ -171,7 +175,7 @@ export async function processResearchWorkflow(
     // Mark the research session as failed when no more retries are possible.
     if (terminal && session) {
       session.failSession();
-      await researchSessionRepository.updateSession(session);
+      await deps.sessions.updateSession(session);
     }
 
     // Prevent BullMQ from retrying errors that are not recoverable.
@@ -184,6 +188,10 @@ export async function processResearchWorkflow(
     throw error;
   }
 }
+
+export const processResearchWorkflow = (
+  job: Job<ResearchWorkflowJobData>,
+): Promise<void> => processResearchWorkflowJob(job);
 
 
 

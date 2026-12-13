@@ -1,11 +1,10 @@
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
-import { Types } from "mongoose";
 import { AppError } from "../../Error/appError";
 import { llmProvider, type LlmPort } from "../research-query/llm";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
-import { userRepo } from "../../database";
+import { researchSessionRepo, userRepo } from "../../database";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import type { UserRepository } from "../../entities/user/userRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import {
   enqueueSessionNaming,
   getSessionNamingJobState,
@@ -21,10 +20,11 @@ const IN_FLIGHT_JOB_STATES = new Set([
 ]);
 
 export interface ResearchSessionNameDeps {
+  isValidSessionId: IResearchSessionRepository["isValidId"];
   findUserById: UserRepository["findUserById"];
-  findSessionById: typeof researchSessionRepository.findById;
-  setGeneratedNameStatus: typeof researchSessionRepository.setGeneratedNameStatus;
-  saveGeneratedName: typeof researchSessionRepository.saveGeneratedName;
+  findSessionById: IResearchSessionRepository["findById"];
+  setGeneratedNameStatus: IResearchSessionRepository["setGeneratedNameStatus"];
+  saveGeneratedName: IResearchSessionRepository["saveGeneratedName"];
   enqueueSessionNaming: typeof enqueueSessionNaming;
   getSessionNamingJobState: typeof getSessionNamingJobState;
   llm: LlmPort;
@@ -35,21 +35,24 @@ export class ResearchSessionNameService {
 
   constructor(deps: Partial<ResearchSessionNameDeps> = {}) {
     this.deps = {
+      isValidSessionId:
+        deps.isValidSessionId ??
+        researchSessionRepo.isValidId.bind(researchSessionRepo),
       findUserById:
         deps.findUserById ??
         userRepo.findUserById.bind(userRepo),
       findSessionById:
         deps.findSessionById ??
-        researchSessionRepository.findById.bind(researchSessionRepository),
+        researchSessionRepo.findById.bind(researchSessionRepo),
       setGeneratedNameStatus:
         deps.setGeneratedNameStatus ??
-        researchSessionRepository.setGeneratedNameStatus.bind(
-          researchSessionRepository,
+        researchSessionRepo.setGeneratedNameStatus.bind(
+          researchSessionRepo,
         ),
       saveGeneratedName:
         deps.saveGeneratedName ??
-        researchSessionRepository.saveGeneratedName.bind(
-          researchSessionRepository,
+        researchSessionRepo.saveGeneratedName.bind(
+          researchSessionRepo,
         ),
       enqueueSessionNaming: deps.enqueueSessionNaming ?? enqueueSessionNaming,
       getSessionNamingJobState:
@@ -63,7 +66,7 @@ export class ResearchSessionNameService {
     userId: string,
     sessionId: string,
   ): Promise<{ status: "pending" | "processing" | "completed"; generatedName?: string }> {
-    if (!Types.ObjectId.isValid(sessionId)) {
+    if (!this.deps.isValidSessionId(sessionId)) {
       throw new AppError("A valid research session ID is required.", 400);
     }
 

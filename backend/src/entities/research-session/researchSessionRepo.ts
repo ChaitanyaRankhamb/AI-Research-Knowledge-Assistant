@@ -1,3 +1,4 @@
+import type { TransactionSession } from "../common/persistence";
 import {
   GeneratedNameStatus,
   ResearchSession,
@@ -37,21 +38,31 @@ export interface PaginationOptions {
  * Abstracted to support Domain Driven Design and easy swapping or extending of storage layers.
  */
 export interface IResearchSessionRepository {
+  isValidId(id: string): boolean;
   createSession(
     data: CreateResearchSessionData,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchSession>;
   updateSession(
     session: ResearchSession,
-    dbSession?: unknown,
+    dbSession?: TransactionSession,
   ): Promise<ResearchSession>;
-  findById(id: string, session?: unknown): Promise<ResearchSession | null>;
+  setGeneratedNameStatus(
+    id: string,
+    status: "pending" | "processing" | "failed",
+    error?: string | null,
+  ): Promise<boolean>;
+  saveGeneratedName(id: string, name: string): Promise<boolean>;
+  findById(
+    id: string,
+    session?: TransactionSession,
+  ): Promise<ResearchSession | null>;
   findByUserId(
     userId: string,
     filter?: ResearchSessionFilter,
     pagination?: PaginationOptions,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<{ sessions: ResearchSession[]; total: number }>;
-  deleteSession(id: string, session?: unknown): Promise<boolean>;
-  countByUserId(userId: string, session?: unknown): Promise<number>;
+  deleteSession(id: string, session?: TransactionSession): Promise<boolean>;
+  countByUserId(userId: string, session?: TransactionSession): Promise<number>;
 }

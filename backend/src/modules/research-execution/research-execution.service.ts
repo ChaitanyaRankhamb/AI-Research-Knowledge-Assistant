@@ -1,10 +1,23 @@
 
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
+import { researchSessionRepo } from "../../database";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { AppError } from "../../Error/appError";
 import { enqueueResearchWorkflow } from "../../queues/research-workflow.queue";
 
-class ResearchExecutionService {
+export interface ResearchExecutionServiceDeps {
+  sessions: Pick<IResearchSessionRepository, "findById" | "updateSession">;
+}
+
+export class ResearchExecutionService {
+  private readonly sessions: Pick<
+    IResearchSessionRepository,
+    "findById" | "updateSession"
+  >;
+
+  constructor(deps: Partial<ResearchExecutionServiceDeps> = {}) {
+    this.sessions = deps.sessions ?? researchSessionRepo;
+  }
   public async getStatus(userId: string, executionId: string) {
     // Fetch the execution record using its unique execution ID.
     const execution =
@@ -15,7 +28,7 @@ class ResearchExecutionService {
     }
 
     // Verify that the execution belongs to a session owned by the requesting user.
-    const session = await researchSessionRepository.findById(
+    const session = await this.sessions.findById(
       execution.sessionId.toString(),
     );
 
@@ -69,7 +82,7 @@ class ResearchExecutionService {
     }
 
     // Verify session ownership before allowing the retry operation.
-    const session = await researchSessionRepository.findById(
+    const session = await this.sessions.findById(
       execution.sessionId.toString(),
     );
 
@@ -113,7 +126,7 @@ class ResearchExecutionService {
 
     // Update the session status according to the execution phase.
     session.updateStatus(phase === "execute" ? "executing" : "planning");
-    await researchSessionRepository.updateSession(session);
+    await this.sessions.updateSession(session);
 
     try {
       // Add the retry job to the BullMQ research workflow queue.

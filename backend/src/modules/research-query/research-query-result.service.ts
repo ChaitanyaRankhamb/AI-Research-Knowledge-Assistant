@@ -1,6 +1,7 @@
 
+import { researchSessionRepo } from "../../database";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { IMessageSource } from "../../entities/research-message/researchMessage";
@@ -55,7 +56,17 @@ export function buildMessageSources(
   return sources;
 }
 
-class ResearchQueryResultService {
+export class ResearchQueryResultService {
+  private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
+
+  constructor(
+    deps: {
+      sessions?: Pick<IResearchSessionRepository, "updateSession">;
+    } = {},
+  ) {
+    this.sessions = deps.sessions ?? researchSessionRepo;
+  }
+
   public async persistAssistantResponse(
     session: ResearchSession,
     userId: string,
@@ -98,7 +109,7 @@ class ResearchQueryResultService {
 
       // Mark the research session as completed.
       session.completeSession();
-      await researchSessionRepository.updateSession(session, dbSession);
+      await this.sessions.updateSession(session, dbSession);
 
       // Mark the corresponding research execution as completed.
       await researchExecutionRepository.setExecutionStatus(

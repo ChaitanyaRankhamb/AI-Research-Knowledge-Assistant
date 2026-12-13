@@ -1,25 +1,44 @@
 
 import { Job, UnrecoverableError } from "bullmq";
-import { Types } from "mongoose";
-import { researchSessionRepository } from "../database/mongo/research-session/researchSessionModelRepo";
-import { researchSessionNameService } from "../modules/research-session-name/research-session-name.service";
+import { researchSessionRepo } from "../database";
+import type { IResearchSessionRepository } from "../entities/research-session/researchSessionRepo";
+import {
+  researchSessionNameService,
+  type ResearchSessionNameService,
+} from "../modules/research-session-name/research-session-name.service";
 import type { SessionNamingJobData } from "../queues/session-naming.queue";
 
-export async function processSessionNaming(
+export interface SessionNamingWorkerDeps {
+  sessions: Pick<
+    IResearchSessionRepository,
+    "isValidId" | "findById" | "setGeneratedNameStatus"
+  >;
+  namingService: Pick<ResearchSessionNameService, "generateNameForWorker">;
+}
+
+export async function processSessionNamingJob(
   job: Job<SessionNamingJobData>,
+  deps: SessionNamingWorkerDeps = {
+    sessions: researchSessionRepo,
+    namingService: researchSessionNameService,
+  },
 ): Promise<void> {
   // Extract session and user IDs from the queued job.
   const { sessionId, userId } = job.data;
   let ownsSession = false;
 
   try {
-    // Reject malformed queue payloads before querying MongoDB.
-    if (!Types.ObjectId.isValid(sessionId) || !Types.ObjectId.isValid(userId)) {
+    // Reject malformed queue payloads before querying the database.
+    if (
+      !sessionId?.trim() ||
+      !userId?.trim() ||
+      !deps.sessions.isValidId(sessionId)
+    ) {
       throw new UnrecoverableError("Session-naming job contains invalid IDs.");
     }
 
     // Fetch the research session associated with this job.
-    const session = await researchSessionRepository.findById(sessionId);
+    const session = await deps.sessions.findById(sessionId);
 
     // Stop permanently if the session no longer exists.
     if (!session) {
@@ -40,13 +59,10 @@ export async function processSessionNaming(
     if (session.getGeneratedName()) return;
 
     // Mark the name-generation process as started.
-    await researchSessionRepository.setGeneratedNameStatus(
-      sessionId,
-      "processing",
-    );
+    await deps.sessions.setGeneratedNameStatus(sessionId, "processing");
 
     // Generate a meaningful research session name using the naming service.
-    await researchSessionNameService.generateNameForWorker(userId, sessionId);
+    await deps.namingService.generateNameForWorker(userId, sessionId);
   } catch (error: unknown) {
     // Extract the HTTP status code when available.
     const statusCode =
@@ -72,7 +88,7 @@ export async function processSessionNaming(
 
     // Mark the status as failed permanently or pending for another retry.
     if (ownsSession) {
-      await researchSessionRepository.setGeneratedNameStatus(
+      await deps.sessions.setGeneratedNameStatus(
         sessionId,
         terminal ? "failed" : "pending",
         error instanceof Error ? error.message : String(error),
@@ -91,5 +107,9 @@ export async function processSessionNaming(
     throw error;
   }
 }
+
+export const processSessionNaming = (
+  job: Job<SessionNamingJobData>,
+): Promise<void> => processSessionNamingJob(job);
 
 

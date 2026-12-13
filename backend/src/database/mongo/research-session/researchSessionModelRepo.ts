@@ -1,4 +1,5 @@
 import { ClientSession, Types } from "mongoose";
+import type { TransactionSession } from "../../../entities/common/persistence";
 import { ResearchSession } from "../../../entities/research-session/researchSession";
 import { ResearchSessionId } from "../../../entities/research-session/researchSessionId";
 import {
@@ -45,13 +46,33 @@ function docToSession(doc: IResearchSession): ResearchSession {
 export class MongoResearchSessionRepository
   implements IResearchSessionRepository
 {
+  isValidId(id: string): boolean {
+    return Types.ObjectId.isValid(id);
+  }
+
   /**
    * Creates a new Research Session document in MongoDB.
    */
   async createSession(
     data: CreateResearchSessionData,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchSession> {
+    if (!Types.ObjectId.isValid(data.userId)) {
+      throw new AppError("Invalid user ID for research session.", 400);
+    }
+    if (
+      data.pendingPlanVersionId &&
+      !Types.ObjectId.isValid(data.pendingPlanVersionId)
+    ) {
+      throw new AppError("Invalid pending plan version ID.", 400);
+    }
+    if (
+      data.activePlanVersionId &&
+      !Types.ObjectId.isValid(data.activePlanVersionId)
+    ) {
+      throw new AppError("Invalid active plan version ID.", 400);
+    }
+
     const clientSession = session as ClientSession | undefined;
     const doc = new ResearchSessionModel({
       userId: new Types.ObjectId(data.userId),
@@ -81,23 +102,36 @@ export class MongoResearchSessionRepository
    */
   async updateSession(
     session: ResearchSession,
-    dbSession?: unknown,
+    dbSession?: TransactionSession,
   ): Promise<ResearchSession> {
+    const id = session.id.toString();
+    if (!Types.ObjectId.isValid(id)) {
+      throw new AppError("Research session not found", 404);
+    }
+    const pendingPlanVersionId = session.getPendingPlanVersionId();
+    if (pendingPlanVersionId && !Types.ObjectId.isValid(pendingPlanVersionId)) {
+      throw new AppError("Invalid pending plan version ID.", 400);
+    }
+    const activePlanVersionId = session.getActivePlanVersionId();
+    if (activePlanVersionId && !Types.ObjectId.isValid(activePlanVersionId)) {
+      throw new AppError("Invalid active plan version ID.", 400);
+    }
+
     const clientSession = dbSession as ClientSession | undefined;
     // Do not overwrite generatedName* fields here; they are managed atomically
     // by setGeneratedNameStatus and saveGeneratedName to prevent race-condition resets.
     const doc = await ResearchSessionModel.findByIdAndUpdate(
-      session.id.toString(),
+      id,
       {
         title: session.getTitle(),
         customTitle: session.getCustomTitle(),
         status: session.getStatus(),
         currentPlanVersion: session.getCurrentPlanVersion(),
-        pendingPlanVersionId: session.getPendingPlanVersionId()
-          ? new Types.ObjectId(session.getPendingPlanVersionId()!)
+        pendingPlanVersionId: pendingPlanVersionId
+          ? new Types.ObjectId(pendingPlanVersionId)
           : null,
-        activePlanVersionId: session.getActivePlanVersionId()
-          ? new Types.ObjectId(session.getActivePlanVersionId()!)
+        activePlanVersionId: activePlanVersionId
+          ? new Types.ObjectId(activePlanVersionId)
           : null,
         messageCount: session.getMessageCount(),
         completedAt: session.getCompletedAt() ?? null,
@@ -149,7 +183,7 @@ export class MongoResearchSessionRepository
    */
   async findById(
     id: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchSession | null> {
     if (!Types.ObjectId.isValid(id)) return null;
 
@@ -168,8 +202,12 @@ export class MongoResearchSessionRepository
     userId: string,
     filter?: ResearchSessionFilter,
     pagination?: PaginationOptions,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<{ sessions: ResearchSession[]; total: number }> {
+    if (!Types.ObjectId.isValid(userId)) {
+      return { sessions: [], total: 0 };
+    }
+
     const clientSession = session as ClientSession | undefined;
     const query: Record<string, unknown> = {
       userId: new Types.ObjectId(userId),
@@ -213,7 +251,10 @@ export class MongoResearchSessionRepository
   /**
    * Deletes a research session by ID.
    */
-  async deleteSession(id: string, session?: unknown): Promise<boolean> {
+  async deleteSession(
+    id: string,
+    session?: TransactionSession,
+  ): Promise<boolean> {
     if (!Types.ObjectId.isValid(id)) return false;
 
     const clientSession = session as ClientSession | undefined;
@@ -226,7 +267,12 @@ export class MongoResearchSessionRepository
   /**
    * Counts the total number of sessions for a user.
    */
-  async countByUserId(userId: string, session?: unknown): Promise<number> {
+  async countByUserId(
+    userId: string,
+    session?: TransactionSession,
+  ): Promise<number> {
+    if (!Types.ObjectId.isValid(userId)) return 0;
+
     const clientSession = session as ClientSession | undefined;
     return ResearchSessionModel.countDocuments(
       { userId: new Types.ObjectId(userId) },
@@ -235,4 +281,4 @@ export class MongoResearchSessionRepository
   }
 }
 
-export const researchSessionRepository = new MongoResearchSessionRepository();
+export const mongoResearchSessionRepository = new MongoResearchSessionRepository();

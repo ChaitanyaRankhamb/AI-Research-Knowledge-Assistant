@@ -1,8 +1,9 @@
 
 import type { ClientSession } from "mongoose";
+import { researchSessionRepo } from "../../database";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchPlanVersion } from "../../entities/research-plan/researchPlanVersion";
@@ -11,7 +12,17 @@ import type { ResearchPlanStep } from "./research-state";
 import { UserId } from "../../entities/user/userId";
 import { AppError } from "../../Error/appError";
 
-class ResearchQueryPlanService {
+export class ResearchQueryPlanService {
+  private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
+
+  constructor(
+    deps: {
+      sessions?: Pick<IResearchSessionRepository, "updateSession">;
+    } = {},
+  ) {
+    this.sessions = deps.sessions ?? researchSessionRepo;
+  }
+
   public async persistPlanVersion(
     session: ResearchSession,
     objective: string,
@@ -121,7 +132,7 @@ class ResearchQueryPlanService {
 
       // Update the message count and persist the session changes.
       session.incrementMessageCount();
-      await researchSessionRepository.updateSession(session, dbSession);
+      await this.sessions.updateSession(session, dbSession);
 
       return planVersionId;
     });
@@ -179,7 +190,7 @@ class ResearchQueryPlanService {
 
       // Set the approved plan as active in the research session.
       session.approvePlan(pendingPlanId);
-      await researchSessionRepository.updateSession(session, dbSession);
+      await this.sessions.updateSession(session, dbSession);
     };
 
     // Approve the plan and update the session within one transaction.

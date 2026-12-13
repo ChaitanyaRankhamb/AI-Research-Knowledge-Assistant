@@ -2,17 +2,28 @@ import { researchMessageRepository } from "../../database/mongo/research-message
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
+import { researchSessionRepo } from "../../database";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { removeSessionNamingJob } from "../../queues/session-naming.queue";
 import { runInTransaction } from "../../database/mongo/transaction";
 import { AppError } from "../../Error/appError";
 
-class ResearchSessionService {
+export interface ResearchSessionServiceDeps {
+  sessions: IResearchSessionRepository;
+}
+
+export class ResearchSessionService {
+  private readonly sessions: IResearchSessionRepository;
+
+  constructor(deps: Partial<ResearchSessionServiceDeps> = {}) {
+    this.sessions = deps.sessions ?? researchSessionRepo;
+  }
+
   public async listSessions(
     userId: string,
     options: { page: number; limit: number; search?: string },
   ) {
-    const result = await researchSessionRepository.findByUserId(
+    const result = await this.sessions.findByUserId(
       userId,
       options.search ? { search: options.search } : undefined,
       { page: options.page, limit: options.limit, sortOrder: "desc" },
@@ -93,7 +104,7 @@ class ResearchSessionService {
   ) {
     const session = await this.getOwnedSession(userId, sessionId);
     session.updateTitle(title);
-    const updatedSession = await researchSessionRepository.updateSession(session);
+    const updatedSession = await this.sessions.updateSession(session);
 
     return {
       id: updatedSession.getId().toString(),
@@ -126,7 +137,7 @@ class ResearchSessionService {
         dbSession,
       );
 
-      const deleted = await researchSessionRepository.deleteSession(sessionId, dbSession);
+      const deleted = await this.sessions.deleteSession(sessionId, dbSession);
       if (!deleted) {
         throw new AppError("Research session not found", 404);
       }
@@ -148,7 +159,7 @@ class ResearchSessionService {
   }
 
   private async getOwnedSession(userId: string, sessionId: string) {
-    const session = await researchSessionRepository.findById(sessionId);
+    const session = await this.sessions.findById(sessionId);
     if (!session || session.getUserId().toString() !== userId) {
       throw new AppError("Research session not found", 404);
     }

@@ -1,6 +1,7 @@
-import type { ClientSession } from "mongoose";
+import { researchSessionRepo } from "../../database";
+import type { TransactionSession } from "../../entities/common/persistence";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
@@ -14,7 +15,20 @@ export interface ResolveResearchSessionOptions {
   executeInWorker?: boolean;
 }
 
-class ResearchQuerySessionService {
+export type ResearchQuerySessionRepo = Pick<
+  IResearchSessionRepository,
+  "findById" | "createSession" | "updateSession"
+>;
+
+export class ResearchQuerySessionService {
+  private readonly sessions: ResearchQuerySessionRepo;
+
+  constructor(
+    deps: { sessions?: ResearchQuerySessionRepo } = {},
+  ) {
+    this.sessions = deps.sessions ?? researchSessionRepo;
+  }
+
   public async resolveSession(params: {
     userId: string;
     userMessageContent: string | undefined;
@@ -24,7 +38,7 @@ class ResearchQuerySessionService {
     isApprovalAction: boolean;
     options: ResolveResearchSessionOptions | undefined;
     existingRequestExecution: ResearchExecution | null;
-    dbSession?: ClientSession;
+    dbSession?: TransactionSession;
   }): Promise<ResearchSession> {
     const {
       userId,
@@ -39,7 +53,7 @@ class ResearchQuerySessionService {
     } = params;
 
     const withSession = <T>(
-      work: (session: ClientSession) => Promise<T>,
+      work: (session: TransactionSession) => Promise<T>,
     ): Promise<T> =>
       outerDbSession ? work(outerDbSession) : runInTransaction(work);
 
@@ -60,7 +74,7 @@ class ResearchQuerySessionService {
       existingSessionId &&
       (options?.executeInWorker || existingRequestExecution)
     ) {
-      const existingSession = await researchSessionRepository.findById(
+      const existingSession = await this.sessions.findById(
         existingSessionId,
         outerDbSession,
       );
@@ -78,7 +92,7 @@ class ResearchQuerySessionService {
 
     // Handle requests that explicitly target an existing session.
     if (options?.sessionId) {
-      const existingSession = await researchSessionRepository.findById(
+      const existingSession = await this.sessions.findById(
         options.sessionId,
         outerDbSession,
       );
@@ -129,7 +143,7 @@ class ResearchQuerySessionService {
             existingSession.updateStatus("planning");
           }
 
-          await researchSessionRepository.updateSession(
+          await this.sessions.updateSession(
             existingSession,
             dbSession,
           );
@@ -158,7 +172,7 @@ class ResearchQuerySessionService {
 
     // Atomically create the session and its initial user message.
     return withSession(async (dbSession) => {
-      const newSession = await researchSessionRepository.createSession(
+      const newSession = await this.sessions.createSession(
         {
           userId,
           title,
@@ -190,7 +204,7 @@ class ResearchQuerySessionService {
         newSession.incrementMessageCount();
         newSession.updateStatus("planning");
 
-        await researchSessionRepository.updateSession(newSession, dbSession);
+        await this.sessions.updateSession(newSession, dbSession);
       }
 
       return newSession;

@@ -10,7 +10,8 @@ import { runInTransaction } from "../../database/mongo/transaction";
 import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
+import { researchSessionRepo } from "../../database";
+import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
 import type {
   IdempotencyOperationType,
@@ -93,7 +94,15 @@ function isDuplicateKeyError(error: unknown): boolean {
   );
 }
 
-class ResearchQueryService {
+export class ResearchQueryService {
+  private readonly sessions: Pick<IResearchSessionRepository, "findById">;
+
+  constructor(
+    deps: { sessions?: Pick<IResearchSessionRepository, "findById"> } = {},
+  ) {
+    this.sessions = deps.sessions ?? researchSessionRepo;
+  }
+
   public async processResearchQuery(
     userId: string,
     query: string | undefined,
@@ -331,8 +340,7 @@ class ResearchQueryService {
     }
 
     if (operation === "edit_plan" && scopeSessionId) {
-      const existingSession =
-        await researchSessionRepository.findById(scopeSessionId);
+      const existingSession = await this.sessions.findById(scopeSessionId);
       if (
         existingSession &&
         existingSession.getUserId().toString() === userId &&
