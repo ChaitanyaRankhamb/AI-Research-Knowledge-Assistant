@@ -5,18 +5,28 @@ import {
   generateAccessToken,
   generateRefreshToken,
 } from "../../../utils/jwt.utils";
-import redisClient from "../../../config/redis.connection";
+import {
+  REFRESH_TOKEN_TTL_SECONDS,
+  tokenStoreProvider,
+  type TokenStorePort,
+} from "../../token-store";
 
 export const loginService = async (
   email: string,
-  deps: { users: Pick<UserRepository, "findUserByEmail"> } = { users: userRepo },
+  deps: {
+    users?: Pick<UserRepository, "findUserByEmail">;
+    tokenStore?: Pick<TokenStorePort, "saveRefreshToken">;
+  } = {},
 ) => {
-  const user = await deps.users.findUserByEmail(email);
+  const users = deps.users ?? userRepo;
+  const tokenStore = deps.tokenStore ?? tokenStoreProvider;
+
+  const user = await users.findUserByEmail(email);
   if (!user) {
     throw new AppError("User not found with this email", 401);
   }
 
-  // GENERATE TOKENS
+  // Generate access and refresh tokens.
   const accessToken = generateAccessToken({
     userId: user.id.toString(),
     email: user.getEmail(),
@@ -26,20 +36,12 @@ export const loginService = async (
     email: user.getEmail(),
   });
 
-  // SAVE REFRESH TOKEN TO REDIS (EXPIRES IN 7 DAYS)
-  try {
-    await redisClient.set(`refresh:${user.id}`, refreshToken, {
-      EX: 7 * 24 * 60 * 60,
-    });
-  } catch (error: any) {
-    console.error("Redis storage error:", error);
-    if (error.message.includes("NOAUTH")) {
-      throw new AppError("Internal Server Error: Cache authentication failed. Please check Redis configuration.", 500);
-    }
-    // If it's not a NOAUTH error, we might still want to fail or just log it
-    // For production, failing is safer if session management depends on Redis
-    throw new AppError("Failed to initialize session. Please try again.", 500);
-  }
+  // Persist the refresh token via the injected TokenStorePort.
+  await tokenStore.saveRefreshToken(
+    user.id.toString(),
+    refreshToken,
+    REFRESH_TOKEN_TTL_SECONDS,
+  );
 
   return { user, accessToken, refreshToken };
 };

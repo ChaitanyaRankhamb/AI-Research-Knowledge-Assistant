@@ -7,18 +7,25 @@ import {
   verifyRefreshToken,
   type JwtPayload,
 } from "../../../utils/jwt.utils";
-import redisClient from "../../../config/redis.connection";
+import {
+  REFRESH_TOKEN_TTL_SECONDS,
+  tokenStoreProvider,
+  type TokenStorePort,
+} from "../../token-store";
 
 /**
- * Handles token refresh logic
- * 1. Verifies the provided refresh token
- * 2. Checks if it matches the one in Redis
- * 3. Generates new tokens and updates Redis
+ * Handles token refresh logic using the injected UserRepository and TokenStorePort.
  */
 export const refreshService = async (
   refreshToken: string,
-  deps: { users: Pick<UserRepository, "findUserById"> } = { users: userRepo },
+  deps: {
+    users?: Pick<UserRepository, "findUserById">;
+    tokenStore?: Pick<TokenStorePort, "getRefreshToken" | "saveRefreshToken">;
+  } = {},
 ) => {
+  const users = deps.users ?? userRepo;
+  const tokenStore = deps.tokenStore ?? tokenStoreProvider;
+
   let decoded: JwtPayload;
   try {
     decoded = verifyRefreshToken(refreshToken);
@@ -26,8 +33,8 @@ export const refreshService = async (
     throw new AppError("Invalid refresh token", 401);
   }
 
-  const user = await deps.users.findUserById(decoded.userId);
-  const storedToken = await redisClient.get(`refresh:${decoded.userId}`);
+  const user = await users.findUserById(decoded.userId);
+  const storedToken = await tokenStore.getRefreshToken(decoded.userId);
   if (!user || storedToken !== refreshToken) {
     throw new AppError("Invalid or expired refresh token", 401);
   }
@@ -41,9 +48,11 @@ export const refreshService = async (
     email: user.getEmail(),
   });
 
-  await redisClient.set(`refresh:${user.id}`, newRefreshToken, {
-    EX: 7 * 24 * 60 * 60,
-  });
+  await tokenStore.saveRefreshToken(
+    user.id.toString(),
+    newRefreshToken,
+    REFRESH_TOKEN_TTL_SECONDS,
+  );
 
   return { accessToken, refreshToken: newRefreshToken };
 };

@@ -1,8 +1,11 @@
 import { Request, Response, NextFunction } from "express";
 import { verifyAccessToken, type JwtPayload } from "../utils/jwt.utils";
-import redisClient from "../config/redis.connection";
 import { userRepo } from "../database";
 import type { UserRepository } from "../entities/user/userRepo";
+import {
+  tokenStoreProvider,
+  type TokenStorePort,
+} from "../modules/token-store";
 import {
   ACCESS_TOKEN_COOKIE_NAME,
   REFRESH_TOKEN_COOKIE_NAME,
@@ -20,9 +23,15 @@ declare global {
 
 export type AuthRequest = Request;
 
+type AuthMiddlewareTokenStore = Pick<
+  TokenStorePort,
+  "isAccessTokenBlacklisted" | "getRefreshToken"
+>;
+
 const getAuthenticatedUser = async (
   req: Request,
   users: Pick<UserRepository, "findUserById"> = userRepo,
+  tokenStore: AuthMiddlewareTokenStore = tokenStoreProvider,
 ) => {
   const accessToken = req.cookies?.[ACCESS_TOKEN_COOKIE_NAME] as
     | string
@@ -42,8 +51,8 @@ const getAuthenticatedUser = async (
   if (typeof payload === "string" || !payload.userId) return null;
 
   const [isBlacklisted, storedRefreshToken] = await Promise.all([
-    redisClient.get(`blacklist:${accessToken}`),
-    redisClient.get(`refresh:${payload.userId}`),
+    tokenStore.isAccessTokenBlacklisted(accessToken),
+    tokenStore.getRefreshToken(payload.userId),
   ]);
   if (isBlacklisted || storedRefreshToken !== refreshToken) return null;
 
@@ -54,10 +63,13 @@ const getAuthenticatedUser = async (
 };
 
 export const createAuthMiddleware =
-  (users: Pick<UserRepository, "findUserById"> = userRepo) =>
+  (
+    users: Pick<UserRepository, "findUserById"> = userRepo,
+    tokenStore: AuthMiddlewareTokenStore = tokenStoreProvider,
+  ) =>
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const authenticated = await getAuthenticatedUser(req, users);
+      const authenticated = await getAuthenticatedUser(req, users, tokenStore);
       if (!authenticated) {
         res.status(401).json({ message: "Unauthorized" });
         return;
@@ -79,10 +91,13 @@ export const authMiddleware = createAuthMiddleware();
  * but allows the request to continue unhindered if no token is present.
  */
 export const createOptionalAuthMiddleware =
-  (users: Pick<UserRepository, "findUserById"> = userRepo) =>
+  (
+    users: Pick<UserRepository, "findUserById"> = userRepo,
+    tokenStore: AuthMiddlewareTokenStore = tokenStoreProvider,
+  ) =>
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const authenticated = await getAuthenticatedUser(req, users);
+      const authenticated = await getAuthenticatedUser(req, users, tokenStore);
       if (authenticated) {
         req.userId = authenticated.userId;
         req.user = authenticated.user;

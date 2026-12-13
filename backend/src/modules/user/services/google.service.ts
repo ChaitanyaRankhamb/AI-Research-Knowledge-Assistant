@@ -3,30 +3,39 @@ import {
   generateAccessToken,
   generateRefreshToken,
 } from "../../../utils/jwt.utils";
-import redisClient from "../../../config/redis.connection";
+import {
+  REFRESH_TOKEN_TTL_SECONDS,
+  tokenStoreProvider,
+  type TokenStorePort,
+} from "../../token-store";
 
 /**
- * Handles token generation after successful Google OAuth login
- * 1. Generates tokens
- * 2. Stores refresh token in Redis
+ * Handles token generation and refresh token persistence after Google OAuth login.
  */
-export const handleGoogleLoginService = async (user: User) => {
-  // GENERATE ACCESS TOKEN (30 min)
+export const handleGoogleLoginService = async (
+  user: User,
+  deps: {
+    tokenStore?: Pick<TokenStorePort, "saveRefreshToken">;
+  } = {},
+) => {
+  const tokenStore = deps.tokenStore ?? tokenStoreProvider;
+
+  // Generate access token (short-lived) and refresh token (7 days).
   const accessToken = generateAccessToken({
     userId: user.id.toString(),
     email: user.getEmail(),
   });
-  // GENERATE REFRESH TOKEN (7 days)
   const refreshToken = generateRefreshToken({
     userId: user.id.toString(),
     email: user.getEmail(),
   });
 
-  // store refresh token in redis instead of MongoDB for better performance and scalability
-  // EX sets the expiration to 7 days
-  await redisClient.set(`refresh:${user.id}`, refreshToken, {
-    EX: 7 * 24 * 60 * 60,
-  });
+  // Persist the refresh token through the injected TokenStorePort.
+  await tokenStore.saveRefreshToken(
+    user.id.toString(),
+    refreshToken,
+    REFRESH_TOKEN_TTL_SECONDS,
+  );
 
   return { accessToken, refreshToken };
 };

@@ -7,7 +7,7 @@ import { failureResponse } from "./utils/api-response";
 import userRouter from "./modules/user/user.routes";
 import verifyRouter from "./modules/verify/verify.route";
 import checkUsernameRouter from "./modules/checkUsername/checkUsername.route";
-import redisClient, { redisConnection } from "./config/redis.connection";
+import { tokenStoreProvider } from "./modules/token-store";
 import { connectDatabase, disconnectDatabase } from "./database";
 import cors from "cors";
 import passport from "./config/passport.config";
@@ -23,7 +23,7 @@ const app = express();
 
 // Establish connections with all required external services before starting the server.
 await connectDatabase();
-await redisConnection();
+await tokenStoreProvider.connect();
 await objectStorageProvider.initialize();
 
 // Configure CORS to allow requests from the frontend with credentials (cookies).
@@ -115,8 +115,8 @@ const shutdown = async () => {
     closeSessionNamingQueue(),
   ]);
 
-  // Close Redis and database connections.
-  if (redisClient.isOpen) await redisClient.quit();
+  // Close token store and database connections.
+  await tokenStoreProvider.disconnect();
   await disconnectDatabase();
 };
 
