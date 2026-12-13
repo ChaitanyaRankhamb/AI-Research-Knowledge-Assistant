@@ -1,14 +1,15 @@
-
 import {
   researchExecutionRepo,
+  researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
 } from "../../database";
+
 import type { TransactionSession } from "../../entities/common/persistence";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
+import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchPlanVersion } from "../../entities/research-plan/researchPlanVersion";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
@@ -26,21 +27,29 @@ export type ResearchQueryExecutionRepo = Pick<
   "setPlanVersion" | "setExecutionStatus"
 >;
 
+export type ResearchQueryPlanMessageRepo = Pick<
+  IResearchMessageRepository,
+  "createMessage" | "getNextSequence"
+>;
+
 export class ResearchQueryPlanService {
   private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
   private readonly plans: ResearchQueryPlanRepo;
   private readonly executions: ResearchQueryExecutionRepo;
+  private readonly messages: ResearchQueryPlanMessageRepo;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "updateSession">;
       plans?: ResearchQueryPlanRepo;
       executions?: ResearchQueryExecutionRepo;
+      messages?: ResearchQueryPlanMessageRepo;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
+    this.messages = deps.messages ?? researchMessageRepo;
   }
 
   public async persistPlanVersion(
@@ -129,11 +138,11 @@ export class ResearchQueryPlanService {
       );
 
       // Save an assistant message informing the user that the plan is ready.
-      await researchMessageRepository.createMessage(
+      await this.messages.createMessage(
         {
           sessionId,
           userId: session.getUserId().toString(),
-          sequence: await researchMessageRepository.getNextSequence(
+          sequence: await this.messages.getNextSequence(
             sessionId,
             dbSession,
           ),

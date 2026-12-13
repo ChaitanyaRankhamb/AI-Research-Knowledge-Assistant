@@ -7,13 +7,14 @@ import type {
 } from "./research-state";
 import type { ResearchDocumentFile } from "./langchain/document-loader";
 import { runInTransaction } from "../../database/mongo/transaction";
-import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import {
   researchExecutionRepo,
+  researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
 } from "../../database";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
+import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
@@ -111,17 +112,26 @@ export type ResearchQueryExecutionPort = Pick<
 
 export class ResearchQueryService {
   private readonly sessions: Pick<IResearchSessionRepository, "findById">;
+  private readonly messages: Pick<
+    IResearchMessageRepository,
+    "findAssistantResponseByExecutionId"
+  >;
   private readonly plans: Pick<IResearchPlanVersionRepository, "findById">;
   private readonly executions: ResearchQueryExecutionPort;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "findById">;
+      messages?: Pick<
+        IResearchMessageRepository,
+        "findAssistantResponseByExecutionId"
+      >;
       plans?: Pick<IResearchPlanVersionRepository, "findById">;
       executions?: ResearchQueryExecutionPort;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.messages = deps.messages ?? researchMessageRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
   }
@@ -722,7 +732,7 @@ export class ResearchQueryService {
 
     if (execution.status === "completed") {
       const assistantMessage =
-        await researchMessageRepository.findAssistantResponseByExecutionId(
+        await this.messages.findAssistantResponseByExecutionId(
           execution.executionId,
         );
 

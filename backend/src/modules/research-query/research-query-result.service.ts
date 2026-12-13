@@ -1,8 +1,12 @@
 
-import { researchExecutionRepo, researchSessionRepo } from "../../database";
+import {
+  researchExecutionRepo,
+  researchMessageRepo,
+  researchSessionRepo,
+} from "../../database";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
+import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { IMessageSource } from "../../entities/research-message/researchMessage";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
@@ -56,21 +60,29 @@ export function buildMessageSources(
   return sources;
 }
 
+export type ResearchQueryResultMessageRepo = Pick<
+  IResearchMessageRepository,
+  "findAssistantResponseByExecutionId" | "createMessage" | "getNextSequence"
+>;
+
 export class ResearchQueryResultService {
   private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
   private readonly executions: Pick<
     IResearchExecutionRepository,
     "setExecutionStatus"
   >;
+  private readonly messages: ResearchQueryResultMessageRepo;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "updateSession">;
       executions?: Pick<IResearchExecutionRepository, "setExecutionStatus">;
+      messages?: ResearchQueryResultMessageRepo;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
+    this.messages = deps.messages ?? researchMessageRepo;
   }
 
   public async persistAssistantResponse(
@@ -86,18 +98,18 @@ export class ResearchQueryResultService {
     await runInTransaction(async (dbSession) => {
       // Check whether a response already exists to prevent duplicate messages.
       const existingAnswer =
-        await researchMessageRepository.findAssistantResponseByExecutionId(
+        await this.messages.findAssistantResponseByExecutionId(
           executionId,
           dbSession,
         );
 
       if (!existingAnswer) {
         // Save the assistant's final response in the conversation history.
-        await researchMessageRepository.createMessage(
+        await this.messages.createMessage(
           {
             sessionId,
             userId,
-            sequence: await researchMessageRepository.getNextSequence(
+            sequence: await this.messages.getNextSequence(
               sessionId,
               dbSession,
             ),

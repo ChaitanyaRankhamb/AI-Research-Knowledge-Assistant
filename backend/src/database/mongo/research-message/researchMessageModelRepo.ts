@@ -1,4 +1,5 @@
 import { ClientSession, Types } from "mongoose";
+import type { TransactionSession } from "../../../entities/common/persistence";
 import { ResearchMessage } from "../../../entities/research-message/researchMessage";
 import { ResearchMessageId } from "../../../entities/research-message/researchMessageId";
 import {
@@ -8,6 +9,7 @@ import {
 import { ResearchSessionId } from "../../../entities/research-session/researchSessionId";
 import { PaginationOptions } from "../../../entities/research-session/researchSessionRepo";
 import { UserId } from "../../../entities/user/userId";
+import { AppError } from "../../../Error/appError";
 import {
   IResearchMessage,
   ResearchMessageModel,
@@ -58,8 +60,18 @@ export class MongoResearchMessageRepository
    */
   async createMessage(
     data: CreateResearchMessageData,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage> {
+    if (!Types.ObjectId.isValid(data.sessionId)) {
+      throw new AppError("Invalid session ID for research message.", 400);
+    }
+    if (!Types.ObjectId.isValid(data.userId)) {
+      throw new AppError("Invalid user ID for research message.", 400);
+    }
+    if (data.planVersionId && !Types.ObjectId.isValid(data.planVersionId)) {
+      throw new AppError("Invalid plan version ID for research message.", 400);
+    }
+
     const clientSession = session as ClientSession | undefined;
     const doc = new ResearchMessageModel({
       sessionId: new Types.ObjectId(data.sessionId),
@@ -92,7 +104,7 @@ export class MongoResearchMessageRepository
    */
   async findById(
     id: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage | null> {
     if (!Types.ObjectId.isValid(id)) return null;
 
@@ -105,7 +117,7 @@ export class MongoResearchMessageRepository
 
   async findAssistantResponseByExecutionId(
     executionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage | null> {
     const clientSession = session as ClientSession | undefined;
     const doc = await ResearchMessageModel.findOne({
@@ -121,7 +133,7 @@ export class MongoResearchMessageRepository
   async findUserMessageByExecutionId(
     sessionId: string,
     executionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage | null> {
     if (!Types.ObjectId.isValid(sessionId)) return null;
 
@@ -143,7 +155,7 @@ export class MongoResearchMessageRepository
   async findBySessionId(
     sessionId: string,
     options?: PaginationOptions,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage[]> {
     if (!Types.ObjectId.isValid(sessionId)) return [];
 
@@ -173,7 +185,7 @@ export class MongoResearchMessageRepository
    */
   async getNextSequence(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<number> {
     if (!Types.ObjectId.isValid(sessionId)) return 1;
 
@@ -194,7 +206,7 @@ export class MongoResearchMessageRepository
    */
   async countBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<number> {
     if (!Types.ObjectId.isValid(sessionId)) return 0;
 
@@ -210,7 +222,7 @@ export class MongoResearchMessageRepository
    */
   async deleteBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<number> {
     if (!Types.ObjectId.isValid(sessionId)) return 0;
 
@@ -226,5 +238,5 @@ export class MongoResearchMessageRepository
   }
 }
 
-export const researchMessageRepository =
+export const mongoResearchMessageRepository =
   new MongoResearchMessageRepository();

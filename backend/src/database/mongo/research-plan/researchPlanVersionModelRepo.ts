@@ -230,5 +230,5 @@ export class MongoResearchPlanVersionRepository
   }
 }
 
-export const researchPlanVersionRepository =
+export const mongoResearchPlanVersionRepository =
   new MongoResearchPlanVersionRepository();

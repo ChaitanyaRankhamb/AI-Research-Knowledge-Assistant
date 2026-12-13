@@ -1,3 +1,4 @@
+import type { TransactionSession } from "../common/persistence";
 import {
   IMessageMetadata,
   IMessageSource,
@@ -24,19 +25,36 @@ export interface CreateResearchMessageData {
 export interface IResearchMessageRepository {
   createMessage(
     data: CreateResearchMessageData,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage>;
-  findById(id: string, session?: unknown): Promise<ResearchMessage | null>;
+  findById(
+    id: string,
+    session?: TransactionSession,
+  ): Promise<ResearchMessage | null>;
   findAssistantResponseByExecutionId(
     executionId: string,
-    session?: unknown,
+    session?: TransactionSession,
+  ): Promise<ResearchMessage | null>;
+  findUserMessageByExecutionId(
+    sessionId: string,
+    executionId: string,
+    session?: TransactionSession,
   ): Promise<ResearchMessage | null>;
   findBySessionId(
     sessionId: string,
     options?: PaginationOptions,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchMessage[]>;
-  getNextSequence(sessionId: string, session?: unknown): Promise<number>;
-  countBySessionId(sessionId: string, session?: unknown): Promise<number>;
-  deleteBySessionId(sessionId: string, session?: unknown): Promise<number>;
+  getNextSequence(
+    sessionId: string,
+    session?: TransactionSession,
+  ): Promise<number>;
+  countBySessionId(
+    sessionId: string,
+    session?: TransactionSession,
+  ): Promise<number>;
+  deleteBySessionId(
+    sessionId: string,
+    session?: TransactionSession,
+  ): Promise<number>;
 }

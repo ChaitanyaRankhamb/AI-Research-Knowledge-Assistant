@@ -1,7 +1,7 @@
-import { researchSessionRepo } from "../../database";
+import { researchMessageRepo, researchSessionRepo } from "../../database";
 import type { TransactionSession } from "../../entities/common/persistence";
+import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
@@ -20,13 +20,23 @@ export type ResearchQuerySessionRepo = Pick<
   "findById" | "createSession" | "updateSession"
 >;
 
+export type ResearchQueryMessageRepo = Pick<
+  IResearchMessageRepository,
+  "findUserMessageByExecutionId" | "createMessage" | "getNextSequence"
+>;
+
 export class ResearchQuerySessionService {
   private readonly sessions: ResearchQuerySessionRepo;
+  private readonly messages: ResearchQueryMessageRepo;
 
   constructor(
-    deps: { sessions?: ResearchQuerySessionRepo } = {},
+    deps: {
+      sessions?: ResearchQuerySessionRepo;
+      messages?: ResearchQueryMessageRepo;
+    } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.messages = deps.messages ?? researchMessageRepo;
   }
 
   public async resolveSession(params: {
@@ -112,7 +122,7 @@ export class ResearchQuerySessionService {
         // Atomically save the message and update the session metadata.
         await withSession(async (dbSession) => {
           const duplicateMessage = options.executionId
-            ? await researchMessageRepository.findUserMessageByExecutionId(
+            ? await this.messages.findUserMessageByExecutionId(
                 sessionId,
                 options.executionId,
                 dbSession,
@@ -120,11 +130,11 @@ export class ResearchQuerySessionService {
             : null;
 
           if (!duplicateMessage) {
-            await researchMessageRepository.createMessage(
+            await this.messages.createMessage(
               {
                 sessionId,
                 userId,
-                sequence: await researchMessageRepository.getNextSequence(
+                sequence: await this.messages.getNextSequence(
                   sessionId,
                   dbSession,
                 ),
@@ -185,11 +195,11 @@ export class ResearchQuerySessionService {
       if (userMessageContent) {
         const sessionId = newSession.getId().toString();
 
-        await researchMessageRepository.createMessage(
+        await this.messages.createMessage(
           {
             sessionId,
             userId,
-            sequence: await researchMessageRepository.getNextSequence(
+            sequence: await this.messages.getNextSequence(
               sessionId,
               dbSession,
             ),

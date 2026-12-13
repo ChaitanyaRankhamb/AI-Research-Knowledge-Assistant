@@ -1,8 +1,10 @@
 import type { IResearchExecutionRepository } from "../entities/research-execution/researchExecutionRepo";
+import type { IResearchMessageRepository } from "../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../entities/research-session/researchSessionRepo";
 import type { UserRepository } from "../entities/user/userRepo";
 import { mongoResearchExecutionRepository } from "./mongo/research-execution/researchExecutionModelRepo";
+import { mongoResearchMessageRepository } from "./mongo/research-message/researchMessageModelRepo";
 import { mongoResearchPlanVersionRepository } from "./mongo/research-plan/researchPlanVersionModelRepo";
 import { mongoResearchSessionRepository } from "./mongo/research-session/researchSessionModelRepo";
 import { mongoUserRepository } from "./mongo/user/userModelRepo";
@@ -15,3 +17,5 @@ export const researchPlanVersionRepo: IResearchPlanVersionRepository =
   mongoResearchPlanVersionRepository;
 export const researchExecutionRepo: IResearchExecutionRepository =
   mongoResearchExecutionRepository;
+export const researchMessageRepo: IResearchMessageRepository =
+  mongoResearchMessageRepository;
