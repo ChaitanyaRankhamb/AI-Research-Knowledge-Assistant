@@ -7,9 +7,13 @@ import type {
 } from "./research-state";
 import type { ResearchDocumentFile } from "./langchain/document-loader";
 import { runInTransaction } from "../../database/mongo/transaction";
-import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchPlanVersionRepo, researchSessionRepo } from "../../database";
+import {
+  researchExecutionRepo,
+  researchPlanVersionRepo,
+  researchSessionRepo,
+} from "../../database";
+import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
@@ -94,18 +98,32 @@ function isDuplicateKeyError(error: unknown): boolean {
   );
 }
 
+export type ResearchQueryExecutionPort = Pick<
+  IResearchExecutionRepository,
+  | "setExecutionStatus"
+  | "findBySessionAndPlanVersion"
+  | "findByExecutionId"
+  | "findByRequestId"
+  | "createOrFind"
+  | "setPlanVersion"
+  | "updateInput"
+>;
+
 export class ResearchQueryService {
   private readonly sessions: Pick<IResearchSessionRepository, "findById">;
   private readonly plans: Pick<IResearchPlanVersionRepository, "findById">;
+  private readonly executions: ResearchQueryExecutionPort;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "findById">;
       plans?: Pick<IResearchPlanVersionRepository, "findById">;
+      executions?: ResearchQueryExecutionPort;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
+    this.executions = deps.executions ?? researchExecutionRepo;
   }
 
   public async processResearchQuery(
@@ -305,7 +323,7 @@ export class ResearchQueryService {
       });
     } catch (error: unknown) {
       // Mark the execution as failed if the job cannot be scheduled.
-      await researchExecutionRepository.setExecutionStatus(
+      await this.executions.setExecutionStatus(
         txResult.executionId,
         "failed",
         {
@@ -352,7 +370,7 @@ export class ResearchQueryService {
         existingSession.getPendingPlanVersionId()
       ) {
         const parentPlanExecution =
-          await researchExecutionRepository.findBySessionAndPlanVersion(
+          await this.executions.findBySessionAndPlanVersion(
             scopeSessionId,
             existingSession.getPendingPlanVersionId()!,
           );
@@ -364,7 +382,7 @@ export class ResearchQueryService {
 
     if (executionId) {
       const existingExecution =
-        await researchExecutionRepository.findByExecutionId(executionId);
+        await this.executions.findByExecutionId(executionId);
       if (existingExecution?.input?.document) {
         return existingExecution.input.document;
       }
@@ -436,7 +454,7 @@ export class ResearchQueryService {
             (document ? `Uploaded document: ${document.originalname}` : undefined);
 
     const existingRequestExecution = options?.requestId
-      ? await researchExecutionRepository.findByRequestId(
+      ? await this.executions.findByRequestId(
           options.requestId,
           dbSession,
         )
@@ -470,7 +488,7 @@ export class ResearchQueryService {
     let execution =
       existingRequestExecution ??
       (options?.executionId && !isPlanEdit
-        ? await researchExecutionRepository.findByExecutionId(
+        ? await this.executions.findByExecutionId(
             options.executionId,
             dbSession,
           )
@@ -484,7 +502,7 @@ export class ResearchQueryService {
       options?.action === "approve_plan" &&
       approvalPlanVersionId
     ) {
-      execution = await researchExecutionRepository.findBySessionAndPlanVersion(
+      execution = await this.executions.findBySessionAndPlanVersion(
         session.getId().toString(),
         approvalPlanVersionId,
         dbSession,
@@ -534,7 +552,7 @@ export class ResearchQueryService {
       const generatedExecutionId = options?.executionId ?? randomUUID();
       const requestId = options?.requestId ?? generatedExecutionId;
 
-      execution = await researchExecutionRepository.createOrFind(
+      execution = await this.executions.createOrFind(
         {
           executionId: generatedExecutionId,
           requestId,
@@ -548,7 +566,7 @@ export class ResearchQueryService {
 
     const parentPlanExecution =
       options?.action === "edit_plan" && session.getPendingPlanVersionId()
-        ? await researchExecutionRepository.findBySessionAndPlanVersion(
+        ? await this.executions.findBySessionAndPlanVersion(
             session.getId().toString(),
             session.getPendingPlanVersionId()!,
             dbSession,
@@ -586,7 +604,7 @@ export class ResearchQueryService {
       }
 
       if (execution.planVersionId?.toString() !== activePlanVersionId) {
-        await researchExecutionRepository.setPlanVersion(
+        await this.executions.setPlanVersion(
           executionId,
           activePlanVersionId,
           dbSession,
@@ -618,7 +636,7 @@ export class ResearchQueryService {
       document: documentInput,
     };
 
-    await researchExecutionRepository.updateInput(executionId, input, dbSession);
+    await this.executions.updateInput(executionId, input, dbSession);
 
     if (
       existingRequestExecution &&
@@ -653,7 +671,7 @@ export class ResearchQueryService {
       };
     }
 
-    await researchExecutionRepository.setExecutionStatus(
+    await this.executions.setExecutionStatus(
       executionId,
       "pending",
       null,
@@ -691,7 +709,7 @@ export class ResearchQueryService {
       planApprovalStatus: PlanApprovalStatus;
     },
   ): Promise<unknown> {
-    const execution = await researchExecutionRepository.findByExecutionId(
+    const execution = await this.executions.findByExecutionId(
       record.executionId,
     );
 
@@ -732,7 +750,7 @@ export class ResearchQueryService {
           execution.executionId,
         );
         const updatedExecution =
-          await researchExecutionRepository.findByExecutionId(
+          await this.executions.findByExecutionId(
             execution.executionId,
           );
 
@@ -749,7 +767,7 @@ export class ResearchQueryService {
       } catch (error: unknown) {
         // Another concurrent instance may have already retried this failed execution via prepareRetry CAS.
         const latestExecution =
-          await researchExecutionRepository.findByExecutionId(
+          await this.executions.findByExecutionId(
             execution.executionId,
           );
 
@@ -833,7 +851,7 @@ export class ResearchQueryService {
     });
 
     const execution = options.executionId
-      ? await researchExecutionRepository.findByExecutionId(options.executionId)
+      ? await this.executions.findByExecutionId(options.executionId)
       : null;
 
     if (!execution) {
@@ -870,7 +888,7 @@ export class ResearchQueryService {
       }
 
       if (execution.planVersionId?.toString() !== activePlanVersionId) {
-        await researchExecutionRepository.setPlanVersion(
+        await this.executions.setPlanVersion(
           execution.executionId,
           activePlanVersionId,
         );

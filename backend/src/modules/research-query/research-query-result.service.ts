@@ -1,8 +1,8 @@
 
-import { researchSessionRepo } from "../../database";
+import { researchExecutionRepo, researchSessionRepo } from "../../database";
+import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { IMessageSource } from "../../entities/research-message/researchMessage";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
@@ -58,13 +58,19 @@ export function buildMessageSources(
 
 export class ResearchQueryResultService {
   private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
+  private readonly executions: Pick<
+    IResearchExecutionRepository,
+    "setExecutionStatus"
+  >;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "updateSession">;
+      executions?: Pick<IResearchExecutionRepository, "setExecutionStatus">;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.executions = deps.executions ?? researchExecutionRepo;
   }
 
   public async persistAssistantResponse(
@@ -112,7 +118,7 @@ export class ResearchQueryResultService {
       await this.sessions.updateSession(session, dbSession);
 
       // Mark the corresponding research execution as completed.
-      await researchExecutionRepository.setExecutionStatus(
+      await this.executions.setExecutionStatus(
         executionId,
         "completed",
         null,

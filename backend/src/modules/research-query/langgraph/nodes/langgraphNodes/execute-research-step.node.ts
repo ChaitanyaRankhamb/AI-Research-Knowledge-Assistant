@@ -18,7 +18,8 @@ import {
   type WebSearchPort,
 } from "../../../search";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
-import { researchExecutionRepository } from "../../../../../database/mongo/research-execution/researchExecutionModelRepo";
+import { researchExecutionRepo } from "../../../../../database";
+import type { IResearchExecutionRepository } from "../../../../../entities/research-execution/researchExecutionRepo";
 import {
   restoreResearchPlanSteps,
   toResearchExecutionError,
@@ -251,6 +252,16 @@ async function executeTasksWithConcurrency<T, R>(
   return results;
 }
 
+export type ResearchStepExecutionRepo = Pick<
+  IResearchExecutionRepository,
+  | "ensureSteps"
+  | "getSteps"
+  | "claimStep"
+  | "heartbeatStep"
+  | "completeStep"
+  | "failStep"
+>;
+
 /**
  * Executes research tasks according to their dependencies.
  * Independent tasks run concurrently in separate execution waves.
@@ -259,6 +270,7 @@ export async function executeConcurrentResearchStepsNode(
   state: ResearchStateType,
   llm: LlmPort = llmProvider,
   webSearch: WebSearchPort = webSearchProvider,
+  executionRepo: ResearchStepExecutionRepo = researchExecutionRepo,
 ): Promise<Partial<ResearchStateType>> {
   const executionId = state.executionId;
 
@@ -275,11 +287,11 @@ export async function executeConcurrentResearchStepsNode(
   const allSearchResults: SearchResultItem[] = [...(state.searchResults || [])];
 
   if (executionId) {
-    // Ensure MongoDB has records for all research steps.
-    await researchExecutionRepository.ensureSteps(executionId, workingPlan);
+    // Ensure execution tracking has records for all research steps.
+    await executionRepo.ensureSteps(executionId, workingPlan);
 
     // Restore previously saved step statuses and results after a retry.
-    const storedSteps = await researchExecutionRepository.getSteps(executionId);
+    const storedSteps = await executionRepo.getSteps(executionId);
     workingPlan = restoreResearchPlanSteps(workingPlan, storedSteps);
 
     // Reuse search results from previously completed steps.
@@ -344,7 +356,7 @@ export async function executeConcurrentResearchStepsNode(
         }
 
         // Claim the step to prevent another worker from executing it simultaneously.
-        const claimed = await researchExecutionRepository.claimStep(
+        const claimed = await executionRepo.claimStep(
           executionId,
           step.id,
           workerId,
@@ -352,7 +364,7 @@ export async function executeConcurrentResearchStepsNode(
 
         if (!claimed) {
           // Reuse the stored result if another attempt already completed this step.
-          const current = (await researchExecutionRepository.getSteps(executionId))
+          const current = (await executionRepo.getSteps(executionId))
             .find((stored) => stored.stepId === step.id);
 
           if (current?.status === "completed" && current.result) {
@@ -373,7 +385,7 @@ export async function executeConcurrentResearchStepsNode(
 
         // Extend the step lease periodically while the task is running.
         const heartbeat = setInterval(() => {
-          void researchExecutionRepository
+          void executionRepo
             .heartbeatStep(executionId, step.id, workerId)
             .then((alive) => {
               if (!alive) {
@@ -400,8 +412,8 @@ export async function executeConcurrentResearchStepsNode(
             webSearch,
           );
 
-          // Persist the task result and search sources in MongoDB.
-          await researchExecutionRepository.completeStep(
+          // Persist the task result and search sources via the execution port.
+          await executionRepo.completeStep(
             executionId,
             step.id,
             workerId,
@@ -414,7 +426,7 @@ export async function executeConcurrentResearchStepsNode(
           return result;
         } catch (error: unknown) {
           // Save the failure details so the task can be retried later.
-          await researchExecutionRepository.failStep(
+          await executionRepo.failStep(
             executionId,
             step.id,
             workerId,

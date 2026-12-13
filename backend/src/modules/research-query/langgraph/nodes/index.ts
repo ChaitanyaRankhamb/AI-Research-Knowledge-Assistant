@@ -1,3 +1,4 @@
+import { researchExecutionRepo } from "../../../../database";
 import { llmProvider, type LlmPort } from "../../llm";
 import {
   vectorStoreProvider,
@@ -14,6 +15,7 @@ import { generateAnswerNode } from "./langgraphNodes/generate-answer.node.js";
 import {
   executeConcurrentResearchStepsNode,
   executeResearchStepNode,
+  type ResearchStepExecutionRepo,
 } from "./langgraphNodes/execute-research-step.node.js";
 import { prepareResearchStepNode } from "./langgraphNodes/prepare-research-step.node.js";
 import { ingestionNode } from "./ingestionNodes/ingestion.node.js";
@@ -28,6 +30,7 @@ export class ResearchGraphNodes {
     private readonly vectorStore: VectorStorePort = vectorStoreProvider,
     // Inject the web search port so providers (Tavily, Brave, mocks) are swappable.
     private readonly webSearch: WebSearchPort = webSearchProvider,
+    private readonly executionRepo: ResearchStepExecutionRepo = researchExecutionRepo,
   ) {}
 
   public plannerNode(state: ResearchStateType) {
@@ -47,11 +50,21 @@ export class ResearchGraphNodes {
   }
 
   public executeConcurrentResearchStepsNode(state: ResearchStateType) {
-    return executeConcurrentResearchStepsNode(state, this.llm, this.webSearch);
+    return executeConcurrentResearchStepsNode(
+      state,
+      this.llm,
+      this.webSearch,
+      this.executionRepo,
+    );
   }
 
   public executeResearchStepNode(state: ResearchStateType) {
-    return executeResearchStepNode(state, this.llm, this.webSearch);
+    return executeResearchStepNode(
+      state,
+      this.llm,
+      this.webSearch,
+      this.executionRepo,
+    );
   }
 
   public routeAfterResearchStep(state: ResearchStateType) {

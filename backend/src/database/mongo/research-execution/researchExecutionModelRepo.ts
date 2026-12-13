@@ -1,13 +1,20 @@
 import { ClientSession, Types } from "mongoose";
+import type { TransactionSession } from "../../../entities/common/persistence";
 import {
   createInitialResearchExecutionEvents,
+  type ResearchExecution,
   type ResearchExecutionError,
+  type ResearchExecutionEvent,
   type ResearchExecutionEventName,
   type ResearchExecutionStepData,
   type ResearchExecutionStatus,
   type ResearchExecutionStep,
   type ResearchExecutionInput,
 } from "../../../entities/research-execution/researchExecution";
+import type {
+  CreateResearchExecutionData,
+  IResearchExecutionRepository,
+} from "../../../entities/research-execution/researchExecutionRepo";
 import {
   IResearchExecution,
   ResearchExecutionModel,
@@ -16,60 +23,111 @@ import {
 const EVENT_LEASE_MS = 2 * 60 * 1000;
 const STEP_LEASE_MS = 2 * 60 * 1000;
 
-export interface CreateResearchExecutionData {
-  executionId: string;
-  requestId: string;
-  sessionId: string;
-  input?: ResearchExecutionInput;
+export type { CreateResearchExecutionData };
+
+// Maps a Mongoose ResearchExecution document to a plain DB-agnostic domain record.
+function docToExecution(doc: IResearchExecution): ResearchExecution {
+  return {
+    executionId: doc.executionId,
+    requestId: doc.requestId,
+    sessionId: doc.sessionId.toString(),
+    planVersionId: doc.planVersionId ? doc.planVersionId.toString() : null,
+    input: doc.input,
+    status: doc.status,
+    retryCount: doc.retryCount,
+    error: doc.error ?? null,
+    events: (doc.events ?? []).map((event) => ({
+      eventId: event.eventId,
+      name: event.name,
+      status: event.status,
+      attemptCount: event.attemptCount,
+      startedAt: event.startedAt ?? null,
+      completedAt: event.completedAt ?? null,
+      result: event.result ?? null,
+      error: event.error ?? null,
+      leaseOwner: event.leaseOwner ?? null,
+      leaseExpiresAt: event.leaseExpiresAt ?? null,
+      heartbeatAt: event.heartbeatAt ?? null,
+      steps: (event.steps ?? []).map((step) => ({
+        stepId: step.stepId,
+        title: step.title,
+        description: step.description,
+        dependsOn: [...(step.dependsOn ?? [])],
+        status: step.status,
+        attemptCount: step.attemptCount,
+        startedAt: step.startedAt ?? null,
+        completedAt: step.completedAt ?? null,
+        result: step.result,
+        outputSnippet: step.outputSnippet,
+        searchResults: [...(step.searchResults ?? [])],
+        error: step.error ?? null,
+        idempotencyKey: step.idempotencyKey,
+        leaseOwner: step.leaseOwner ?? null,
+        leaseExpiresAt: step.leaseExpiresAt ?? null,
+        heartbeatAt: step.heartbeatAt ?? null,
+      })),
+    })),
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
 }
 
-export class MongoResearchExecutionRepository {
+export class MongoResearchExecutionRepository
+  implements IResearchExecutionRepository
+{
   async findByExecutionId(
     executionId: string,
-    session?: ClientSession,
-  ): Promise<IResearchExecution | null> {
-    return ResearchExecutionModel.findOne({ executionId })
-      .session(session ?? null)
+    session?: TransactionSession,
+  ): Promise<ResearchExecution | null> {
+    const clientSession = session as ClientSession | undefined;
+    const doc = await ResearchExecutionModel.findOne({ executionId })
+      .session(clientSession ?? null)
       .exec();
+    return doc ? docToExecution(doc) : null;
   }
 
   async findByRequestId(
     requestId: string,
-    session?: ClientSession,
-  ): Promise<IResearchExecution | null> {
-    return ResearchExecutionModel.findOne({ requestId })
-      .session(session ?? null)
+    session?: TransactionSession,
+  ): Promise<ResearchExecution | null> {
+    const clientSession = session as ClientSession | undefined;
+    const doc = await ResearchExecutionModel.findOne({ requestId })
+      .session(clientSession ?? null)
       .exec();
+    return doc ? docToExecution(doc) : null;
   }
 
   async findBySessionAndPlanVersion(
     sessionId: string,
     planVersionId: string,
-    session?: ClientSession,
-  ): Promise<IResearchExecution | null> {
+    session?: TransactionSession,
+  ): Promise<ResearchExecution | null> {
     if (!Types.ObjectId.isValid(sessionId) || !Types.ObjectId.isValid(planVersionId)) {
       return null;
     }
 
-    return ResearchExecutionModel.findOne({
+    const clientSession = session as ClientSession | undefined;
+    const doc = await ResearchExecutionModel.findOne({
       sessionId: new Types.ObjectId(sessionId),
       planVersionId: new Types.ObjectId(planVersionId),
     })
-      .session(session ?? null)
+      .session(clientSession ?? null)
       .exec();
+    return doc ? docToExecution(doc) : null;
   }
 
   async createOrFind(
     data: CreateResearchExecutionData,
-    session?: ClientSession,
-  ): Promise<IResearchExecution> {
+    session?: TransactionSession,
+  ): Promise<ResearchExecution> {
     if (!Types.ObjectId.isValid(data.sessionId)) {
       throw new Error("Cannot create research execution for an invalid session ID.");
     }
 
-    let execution: IResearchExecution | null;
+    const clientSession = session as ClientSession | undefined;
+    let execution: ResearchExecution | null = null;
     try {
-      execution = await ResearchExecutionModel.findOneAndUpdate(
+      const doc = await ResearchExecutionModel.findOneAndUpdate(
         { requestId: data.requestId },
         {
           $setOnInsert: {
@@ -92,9 +150,10 @@ export class MongoResearchExecutionRepository {
           returnDocument: "after",
           upsert: true,
           setDefaultsOnInsert: true,
-          session,
+          session: clientSession,
         },
       ).exec();
+      execution = doc ? docToExecution(doc) : null;
     } catch (error: unknown) {
       if (
         typeof error === "object" &&
@@ -112,7 +171,7 @@ export class MongoResearchExecutionRepository {
     if (!execution) {
       throw new Error("Research execution could not be created or loaded.");
     }
-    if (execution.sessionId.toString() !== data.sessionId) {
+    if (execution.sessionId !== data.sessionId) {
       throw new Error("Request ID is already associated with another session.");
     }
 
@@ -122,28 +181,30 @@ export class MongoResearchExecutionRepository {
   async setPlanVersion(
     executionId: string,
     planVersionId: string,
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<void> {
     if (!Types.ObjectId.isValid(planVersionId)) {
       throw new Error("Cannot associate research execution with an invalid plan version ID.");
     }
 
+    const clientSession = session as ClientSession | undefined;
     const result = await ResearchExecutionModel.updateOne(
       { executionId },
       { $set: { planVersionId: new Types.ObjectId(planVersionId) } },
-    ).session(session ?? null).exec();
+    ).session(clientSession ?? null).exec();
     this.requireMatched(result.matchedCount, executionId);
   }
 
   async updateInput(
     executionId: string,
     input: ResearchExecutionInput,
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<void> {
+    const clientSession = session as ClientSession | undefined;
     const result = await ResearchExecutionModel.updateOne(
       { executionId },
       { $set: { input } },
-      { runValidators: true, session },
+      { runValidators: true, session: clientSession },
     ).exec();
     this.requireMatched(result.matchedCount, executionId);
   }
@@ -167,14 +228,15 @@ export class MongoResearchExecutionRepository {
 
   async findExecutionIdsBySessionId(
     sessionId: string,
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<string[]> {
     if (!Types.ObjectId.isValid(sessionId)) return [];
+    const clientSession = session as ClientSession | undefined;
     const docs = await ResearchExecutionModel.find(
       { sessionId: new Types.ObjectId(sessionId) },
       { executionId: 1 },
     )
-      .session(session ?? null)
+      .session(clientSession ?? null)
       .lean()
       .exec();
     return docs.map((doc) => doc.executionId);
@@ -182,12 +244,13 @@ export class MongoResearchExecutionRepository {
 
   async deleteBySessionId(
     sessionId: string,
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<number> {
     if (!Types.ObjectId.isValid(sessionId)) return 0;
+    const clientSession = session as ClientSession | undefined;
     const result = await ResearchExecutionModel.deleteMany(
       { sessionId: new Types.ObjectId(sessionId) },
-      { session },
+      { session: clientSession },
     ).exec();
     return result.deletedCount;
   }
@@ -196,12 +259,13 @@ export class MongoResearchExecutionRepository {
     executionId: string,
     status: ResearchExecutionStatus,
     error: ResearchExecutionError | null = null,
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<void> {
+    const clientSession = session as ClientSession | undefined;
     const result = await ResearchExecutionModel.updateOne(
       { executionId },
       { $set: { status, error } },
-    ).session(session ?? null).exec();
+    ).session(clientSession ?? null).exec();
     this.requireMatched(result.matchedCount, executionId);
   }
 
@@ -240,8 +304,8 @@ export class MongoResearchExecutionRepository {
   async getEvent(
     executionId: string,
     eventId: ResearchExecutionEventName,
-    session?: ClientSession,
-  ) {
+    session?: TransactionSession,
+  ): Promise<ResearchExecutionEvent | null> {
     const execution = await this.findByExecutionId(executionId, session);
     return execution?.events.find((event) => event.eventId === eventId) ?? null;
   }
@@ -376,8 +440,9 @@ export class MongoResearchExecutionRepository {
     executionId: string,
     steps: ResearchExecutionStepData[],
     eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<void> {
+    const clientSession = session as ClientSession | undefined;
     const event = await this.getEvent(executionId, eventId, session);
     if (!event) {
       throw new Error(`Research execution event "${eventId}" was not found.`);
@@ -413,7 +478,7 @@ export class MongoResearchExecutionRepository {
             "events.$.steps": { $each: missingSteps },
           },
         },
-        { session },
+        { session: clientSession },
       ).exec();
     }
   }
@@ -421,7 +486,7 @@ export class MongoResearchExecutionRepository {
   async getSteps(
     executionId: string,
     eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<ResearchExecutionStep[]> {
     const event = await this.getEvent(executionId, eventId, session);
     return event?.steps ?? [];
@@ -538,8 +603,9 @@ export class MongoResearchExecutionRepository {
       searchResults?: ResearchExecutionStep["searchResults"];
     },
     eventId: ResearchExecutionEventName = "executeConcurrentResearchStepsNode",
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<void> {
+    const clientSession = session as ClientSession | undefined;
     const result = await ResearchExecutionModel.updateOne(
       {
         executionId,
@@ -568,7 +634,7 @@ export class MongoResearchExecutionRepository {
           { "event.eventId": eventId },
           { "step.stepId": stepId, "step.leaseOwner": workerId },
         ],
-        session,
+        session: clientSession,
       },
     ).exec();
     this.requireMatched(result.modifiedCount, executionId, stepId);
@@ -623,5 +689,5 @@ export class MongoResearchExecutionRepository {
   }
 }
 
-export const researchExecutionRepository =
+export const mongoResearchExecutionRepository =
   new MongoResearchExecutionRepository();

@@ -1,27 +1,29 @@
 
-import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
-import { researchSessionRepo } from "../../database";
+import { researchExecutionRepo, researchSessionRepo } from "../../database";
+import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { AppError } from "../../Error/appError";
 import { enqueueResearchWorkflow } from "../../queues/research-workflow.queue";
 
 export interface ResearchExecutionServiceDeps {
+  executions: Pick<
+    IResearchExecutionRepository,
+    "findByExecutionId" | "prepareRetry" | "setExecutionStatus"
+  >;
   sessions: Pick<IResearchSessionRepository, "findById" | "updateSession">;
 }
 
 export class ResearchExecutionService {
-  private readonly sessions: Pick<
-    IResearchSessionRepository,
-    "findById" | "updateSession"
-  >;
+  private readonly executions: ResearchExecutionServiceDeps["executions"];
+  private readonly sessions: ResearchExecutionServiceDeps["sessions"];
 
   constructor(deps: Partial<ResearchExecutionServiceDeps> = {}) {
+    this.executions = deps.executions ?? researchExecutionRepo;
     this.sessions = deps.sessions ?? researchSessionRepo;
   }
   public async getStatus(userId: string, executionId: string) {
     // Fetch the execution record using its unique execution ID.
-    const execution =
-      await researchExecutionRepository.findByExecutionId(executionId);
+    const execution = await this.executions.findByExecutionId(executionId);
 
     if (!execution) {
       throw new AppError("Research execution not found.", 404);
@@ -74,8 +76,7 @@ export class ResearchExecutionService {
 
   public async retry(userId: string, executionId: string) {
     // Fetch the execution that the user wants to retry.
-    const execution =
-      await researchExecutionRepository.findByExecutionId(executionId);
+    const execution = await this.executions.findByExecutionId(executionId);
 
     if (!execution) {
       throw new AppError("Research execution not found.", 404);
@@ -119,8 +120,7 @@ export class ResearchExecutionService {
     }
 
     // Reset the failed execution and increment its retry count.
-    const retryCount =
-      await researchExecutionRepository.prepareRetry(executionId);
+    const retryCount = await this.executions.prepareRetry(executionId);
 
     const phase = execution.input.phase;
 
@@ -133,7 +133,7 @@ export class ResearchExecutionService {
       await enqueueResearchWorkflow({ executionId, phase, retryCount });
     } catch (error: unknown) {
       // Mark the execution as failed again if queue submission fails.
-      await researchExecutionRepository.setExecutionStatus(
+      await this.executions.setExecutionStatus(
         executionId,
         "failed",
         {

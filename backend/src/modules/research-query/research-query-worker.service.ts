@@ -16,7 +16,8 @@ import handleSmallPastedText from "./conditions/condition-3-small-pasted-text";
 import handleLargeDocument from "./conditions/condition-4-large-document";
 import handleLargePastedText from "./conditions/condition-5-large-pasted-text";
 import handleDocumentAndPastedText from "./conditions/condition-6-document-and-pasted-text";
-import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
+import { researchExecutionRepo } from "../../database";
+import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
 import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
 import { AppError } from "../../Error/appError";
@@ -52,7 +53,23 @@ interface ExecuteResearchWorkerOptions {
   executeInWorker: boolean;
 }
 
-class ResearchQueryWorkerService {
+export type ResearchQueryWorkerExecutionRepo = Pick<
+  IResearchExecutionRepository,
+  | "setExecutionStatus"
+  | "skipPendingEvents"
+  | "findByExecutionId"
+  | "skipPendingEvent"
+>;
+
+export class ResearchQueryWorkerService {
+  private readonly executions: ResearchQueryWorkerExecutionRepo;
+
+  constructor(
+    deps: { executions?: ResearchQueryWorkerExecutionRepo } = {},
+  ) {
+    this.executions = deps.executions ?? researchExecutionRepo;
+  }
+
   public async execute(
     options: ExecuteResearchWorkerOptions,
   ): Promise<unknown> {
@@ -74,7 +91,7 @@ class ResearchQueryWorkerService {
     const executionId = execution.executionId;
 
     // Mark the execution as processing before starting the research workflow.
-    await researchExecutionRepository.setExecutionStatus(
+    await this.executions.setExecutionStatus(
       executionId,
       "processing",
       null,
@@ -117,7 +134,7 @@ class ResearchQueryWorkerService {
           }
 
           // Skip remaining pending events before persisting the final result.
-          await researchExecutionRepository.skipPendingEvents(executionId);
+          await this.executions.skipPendingEvents(executionId);
 
           // Save the assistant response with its verified sources and complete the execution.
           const sources = buildMessageSources(graphResult);
@@ -134,7 +151,7 @@ class ResearchQueryWorkerService {
         } else {
           // Reuse the existing plan version if it is already linked to execution.
           const currentExecution =
-            await researchExecutionRepository.findByExecutionId(executionId);
+            await this.executions.findByExecutionId(executionId);
 
           if (currentExecution?.planVersionId) {
             planVersionId = currentExecution.planVersionId.toString();
@@ -154,7 +171,7 @@ class ResearchQueryWorkerService {
           }
 
           // Skip irrelevant pending events based on the current approval action.
-          await researchExecutionRepository.skipPendingEvent(
+          await this.executions.skipPendingEvent(
             executionId,
             approvalStatus === "edit_requested"
               ? "plannerNode"
@@ -187,10 +204,7 @@ class ResearchQueryWorkerService {
         if (response !== null) {
           // Keep the execution pending when the plan still needs approval.
           if (planApprovalStatus !== "approved") {
-            await researchExecutionRepository.setExecutionStatus(
-              executionId,
-              "pending",
-            );
+            await this.executions.setExecutionStatus(executionId, "pending");
           }
 
           return response;
@@ -203,7 +217,7 @@ class ResearchQueryWorkerService {
         !executeInWorker &&
         !(error instanceof AppError && error.statusCode === 409)
       ) {
-        await researchExecutionRepository.setExecutionStatus(
+        await this.executions.setExecutionStatus(
           executionId,
           "failed",
           {

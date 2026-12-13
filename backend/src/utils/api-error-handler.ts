@@ -7,6 +7,8 @@
 
 export type ApiServiceName =
   | "GoogleGemini"
+  | "OpenAI"
+  | "Anthropic"
   | "Tavily"
   | "Brave"
   | "WebSearch"
@@ -14,7 +16,7 @@ export type ApiServiceName =
   | "Embedding"
   | "LangGraph"
   | "System"
-  // Allow dynamic search adapter providerName values without losing union autocomplete.
+  // Allow dynamic adapter providerName values without losing union autocomplete.
   | (string & {});
 
 export interface FormattedApiError {
@@ -95,6 +97,13 @@ export function parseApiError(error: unknown, contextNode?: string): FormattedAp
       if (errObj.errorDetails) {
         details = errObj.errorDetails;
       }
+    } else if (msgLower.includes("openai") || nameLower.includes("openai")) {
+      service = "OpenAI";
+    } else if (
+      msgLower.includes("anthropic") ||
+      nameLower.includes("anthropic")
+    ) {
+      service = "Anthropic";
     } else if (msgLower.includes("tavily") || nameLower.includes("tavily")) {
       service = "Tavily";
     } else if (msgLower.includes("brave") || nameLower.includes("brave")) {

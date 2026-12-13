@@ -1,10 +1,14 @@
 
-import { researchPlanVersionRepo, researchSessionRepo } from "../../database";
+import {
+  researchExecutionRepo,
+  researchPlanVersionRepo,
+  researchSessionRepo,
+} from "../../database";
 import type { TransactionSession } from "../../entities/common/persistence";
+import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchPlanVersion } from "../../entities/research-plan/researchPlanVersion";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
@@ -17,18 +21,26 @@ export type ResearchQueryPlanRepo = Pick<
   "findById" | "createPlanVersion" | "updatePlanVersion"
 >;
 
+export type ResearchQueryExecutionRepo = Pick<
+  IResearchExecutionRepository,
+  "setPlanVersion" | "setExecutionStatus"
+>;
+
 export class ResearchQueryPlanService {
   private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
   private readonly plans: ResearchQueryPlanRepo;
+  private readonly executions: ResearchQueryExecutionRepo;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "updateSession">;
       plans?: ResearchQueryPlanRepo;
+      executions?: ResearchQueryExecutionRepo;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
+    this.executions = deps.executions ?? researchExecutionRepo;
   }
 
   public async persistPlanVersion(
@@ -104,12 +116,12 @@ export class ResearchQueryPlanService {
       const planVersionId = planVersion.getId().toString();
 
       // Link the execution to the new plan and mark it as awaiting approval.
-      await researchExecutionRepository.setPlanVersion(
+      await this.executions.setPlanVersion(
         executionId,
         planVersionId,
         dbSession,
       );
-      await researchExecutionRepository.setExecutionStatus(
+      await this.executions.setExecutionStatus(
         executionId,
         "pending",
         null,

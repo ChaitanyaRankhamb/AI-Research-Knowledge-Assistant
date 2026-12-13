@@ -6,10 +6,8 @@ import {
   chunkStorageRepository,
   type MongoChunkStorageRepository,
 } from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
-import {
-  researchExecutionRepository,
-  type MongoResearchExecutionRepository,
-} from "../../../database/mongo/research-execution/researchExecutionModelRepo";
+import { researchExecutionRepo } from "../../../database";
+import type { IResearchExecutionRepository } from "../../../entities/research-execution/researchExecutionRepo";
 import { runInTransaction } from "../../../database/mongo/transaction";
 import { INGESTION_EXECUTION_STEPS } from "../../../entities/research-execution/researchExecution";
 import {
@@ -86,7 +84,7 @@ export interface IngestionGraphDependencies {
     | "getStatusSummary"
   >;
   executionRepo: Pick<
-    MongoResearchExecutionRepository,
+    IResearchExecutionRepository,
     | "ensureSteps"
     | "getSteps"
     | "claimStep"
@@ -130,7 +128,7 @@ export class IngestionGraphWorkflow {
     // Use injected dependencies when provided; otherwise use default services.
     this.deps = {
       chunkStorageRepo: deps.chunkStorageRepo ?? chunkStorageRepository,
-      executionRepo: deps.executionRepo ?? researchExecutionRepository,
+      executionRepo: deps.executionRepo ?? researchExecutionRepo,
       fileService: deps.fileService ?? fileService,
       documentLoader: deps.documentLoader ?? documentLoader,
       textSplitter: deps.textSplitter ?? textSplitterService,

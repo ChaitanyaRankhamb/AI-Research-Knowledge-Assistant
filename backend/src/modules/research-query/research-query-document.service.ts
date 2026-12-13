@@ -1,6 +1,7 @@
 
 import { fileService } from "./minio/file.service";
-import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
+import { researchExecutionRepo } from "../../database";
+import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 
 export interface ResearchDocumentInput {
   objectName: string;
@@ -9,7 +10,23 @@ export interface ResearchDocumentInput {
   sizeBytes: number;
 }
 
-class ResearchQueryDocumentService {
+export class ResearchQueryDocumentService {
+  private readonly executions: Pick<
+    IResearchExecutionRepository,
+    "findByExecutionId" | "setExecutionStatus"
+  >;
+
+  constructor(
+    deps: {
+      executions?: Pick<
+        IResearchExecutionRepository,
+        "findByExecutionId" | "setExecutionStatus"
+      >;
+    } = {},
+  ) {
+    this.executions = deps.executions ?? researchExecutionRepo;
+  }
+
   public async uploadDocument(
     userId: string,
     executionId: string | undefined,
@@ -43,9 +60,9 @@ class ResearchQueryDocumentService {
     if (!fileUploadResult.success) {
       if (executionId) {
         const existingExecution =
-          await researchExecutionRepository.findByExecutionId(executionId);
+          await this.executions.findByExecutionId(executionId);
         if (existingExecution) {
-          await researchExecutionRepository.setExecutionStatus(
+          await this.executions.setExecutionStatus(
             executionId,
             "failed",
             {
@@ -78,9 +95,9 @@ class ResearchQueryDocumentService {
         "Document upload completed without valid MinIO object metadata.";
       if (executionId) {
         const existingExecution =
-          await researchExecutionRepository.findByExecutionId(executionId);
+          await this.executions.findByExecutionId(executionId);
         if (existingExecution) {
-          await researchExecutionRepository.setExecutionStatus(
+          await this.executions.setExecutionStatus(
             executionId,
             "failed",
             {

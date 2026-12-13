@@ -1,5 +1,3 @@
-import { Types } from "mongoose";
-
 export const RESEARCH_EXECUTION_EVENT_NAMES = [
   "plannerNode",
   "replanNode",
@@ -142,8 +140,8 @@ export interface ResearchExecutionEvent {
 export interface ResearchExecution {
   executionId: string;
   requestId: string;
-  sessionId: Types.ObjectId;
-  planVersionId: Types.ObjectId | null;
+  sessionId: string;
+  planVersionId: string | null;
   input: ResearchExecutionInput;
   status: ResearchExecutionStatus;
   retryCount: number;

@@ -14,12 +14,23 @@ import {
   ResearchGraphNodes,
 } from "./nodes";
 import { logWorkflowError } from "../../../utils/api-error-handler";
-import { researchExecutionRepository } from "../../../database/mongo/research-execution/researchExecutionModelRepo";
+import { researchExecutionRepo } from "../../../database";
+import type { IResearchExecutionRepository } from "../../../entities/research-execution/researchExecutionRepo";
 import {
   toResearchExecutionError,
   type ResearchExecutionEventName,
 } from "../../../entities/research-execution/researchExecution";
 import { AppError } from "../../../Error/appError";
+
+export type ResearchGraphExecutionRepo = Pick<
+  IResearchExecutionRepository,
+  | "claimEvent"
+  | "getEvent"
+  | "heartbeatEvent"
+  | "ensureSteps"
+  | "completeEvent"
+  | "failEvent"
+>;
 
 /**
  * Service managing the compilation and execution of the LangGraph Research Workflow.
@@ -27,14 +38,19 @@ import { AppError } from "../../../Error/appError";
  */
 export class ResearchGraphWorkflow {
   private readonly nodes: ResearchGraphNodes;
+  private readonly executions: ResearchGraphExecutionRepo;
   private readonly compiledGraph: CompiledStateGraph<
     ResearchStateType,
     Partial<ResearchStateType>,
     string
   >;
 
-  constructor(nodes: ResearchGraphNodes = researchGraphNodes) {
+  constructor(
+    nodes: ResearchGraphNodes = researchGraphNodes,
+    executions: ResearchGraphExecutionRepo = researchExecutionRepo,
+  ) {
     this.nodes = nodes;
+    this.executions = executions;
     this.compiledGraph = this.buildWorkflow();
   }
 
@@ -156,16 +172,13 @@ export class ResearchGraphWorkflow {
     const workerId = state.executionWorkerId;
     if (!executionId || !workerId) return runNode();
 
-    const claim = await researchExecutionRepository.claimEvent(
+    const claim = await this.executions.claimEvent(
       executionId,
       eventId,
       workerId,
     );
     if (claim === "completed") {
-      const event = await researchExecutionRepository.getEvent(
-        executionId,
-        eventId,
-      );
+      const event = await this.executions.getEvent(executionId, eventId);
       if (!event?.result || typeof event.result !== "object") {
         throw new Error(
           `Completed research event "${eventId}" has no persisted result.`,
@@ -181,7 +194,7 @@ export class ResearchGraphWorkflow {
     }
 
     const heartbeat = setInterval(() => {
-      void researchExecutionRepository
+      void this.executions
         .heartbeatEvent(executionId, eventId, workerId)
         .then((alive) => {
           if (!alive) {
@@ -203,13 +216,10 @@ export class ResearchGraphWorkflow {
         eventId === "executeConcurrentResearchStepsNode" &&
         state.researchPlan?.length
       ) {
-        await researchExecutionRepository.ensureSteps(
-          executionId,
-          state.researchPlan,
-        );
+        await this.executions.ensureSteps(executionId, state.researchPlan);
       }
       const result = await runNode();
-      await researchExecutionRepository.completeEvent(
+      await this.executions.completeEvent(
         executionId,
         eventId,
         workerId,
@@ -217,7 +227,7 @@ export class ResearchGraphWorkflow {
       );
       return result;
     } catch (error: unknown) {
-      await researchExecutionRepository.failEvent(
+      await this.executions.failEvent(
         executionId,
         eventId,
         workerId,

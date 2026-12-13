@@ -1,7 +1,7 @@
 import { Job, UnrecoverableError } from "bullmq";
-import { researchSessionRepo } from "../database";
+import { researchExecutionRepo, researchSessionRepo } from "../database";
+import type { IResearchExecutionRepository } from "../entities/research-execution/researchExecutionRepo";
 import type { IResearchSessionRepository } from "../entities/research-session/researchSessionRepo";
-import { researchExecutionRepository } from "../database/mongo/research-execution/researchExecutionModelRepo";
 import { toResearchExecutionError } from "../entities/research-execution/researchExecution";
 import { AppError } from "../Error/appError";
 import type { ResearchSession } from "../entities/research-session/researchSession";
@@ -14,18 +14,24 @@ import type { ResearchWorkflowJobData } from "../queues/research-workflow.queue"
 
 export interface ResearchWorkflowWorkerDeps {
   sessions: Pick<IResearchSessionRepository, "findById" | "updateSession">;
+  executions: Pick<
+    IResearchExecutionRepository,
+    "findByExecutionId" | "setExecutionStatus"
+  >;
 }
 
 export async function processResearchWorkflowJob(
   job: Job<ResearchWorkflowJobData>,
-  deps: ResearchWorkflowWorkerDeps = { sessions: researchSessionRepo },
+  deps: ResearchWorkflowWorkerDeps = {
+    sessions: researchSessionRepo,
+    executions: researchExecutionRepo,
+  },
 ): Promise<void> {
   // Extract execution ID and workflow phase from the queued job.
   const { executionId, phase } = job.data;
 
-  // Fetch the execution record from MongoDB.
-  const execution =
-    await researchExecutionRepository.findByExecutionId(executionId);
+  // Fetch the execution record through IResearchExecutionRepository.
+  const execution = await deps.executions.findByExecutionId(executionId);
 
   // Stop processing permanently if the execution record does not exist.
   if (!execution) {
@@ -112,7 +118,7 @@ export async function processResearchWorkflowJob(
     }
 
     // Mark the execution as processing before starting the workflow.
-    await researchExecutionRepository.setExecutionStatus(
+    await deps.executions.setExecutionStatus(
       executionId,
       "processing",
       null,
@@ -166,7 +172,7 @@ export async function processResearchWorkflowJob(
     const terminal = !retryable || job.attemptsMade + 1 >= attempts;
 
     // Mark the execution as failed permanently or pending for another retry.
-    await researchExecutionRepository.setExecutionStatus(
+    await deps.executions.setExecutionStatus(
       executionId,
       terminal ? "failed" : "pending",
       executionError,
