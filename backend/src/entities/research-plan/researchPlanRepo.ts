@@ -1,3 +1,4 @@
+import type { TransactionSession } from "../common/persistence";
 import {
   IResearchPlanStep,
   PlanCreatedBy,
@@ -27,25 +28,31 @@ export interface CreateResearchPlanVersionData {
 export interface IResearchPlanVersionRepository {
   createPlanVersion(
     data: CreateResearchPlanVersionData,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion>;
   updatePlanVersion(
     planVersion: ResearchPlanVersion,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion>;
-  findById(id: string, session?: unknown): Promise<ResearchPlanVersion | null>;
+  findById(
+    id: string,
+    session?: TransactionSession,
+  ): Promise<ResearchPlanVersion | null>;
   findBySessionIdAndVersion(
     sessionId: string,
     version: number,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion | null>;
   findLatestBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion | null>;
   findAllBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion[]>;
-  deleteBySessionId(sessionId: string, session?: unknown): Promise<number>;
+  deleteBySessionId(
+    sessionId: string,
+    session?: TransactionSession,
+  ): Promise<number>;
 }

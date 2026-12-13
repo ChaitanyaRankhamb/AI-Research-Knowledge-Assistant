@@ -7,10 +7,10 @@ import type {
 } from "./research-state";
 import type { ResearchDocumentFile } from "./langchain/document-loader";
 import { runInTransaction } from "../../database/mongo/transaction";
-import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchSessionRepo } from "../../database";
+import { researchPlanVersionRepo, researchSessionRepo } from "../../database";
+import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
 import type {
@@ -96,11 +96,16 @@ function isDuplicateKeyError(error: unknown): boolean {
 
 export class ResearchQueryService {
   private readonly sessions: Pick<IResearchSessionRepository, "findById">;
+  private readonly plans: Pick<IResearchPlanVersionRepository, "findById">;
 
   constructor(
-    deps: { sessions?: Pick<IResearchSessionRepository, "findById"> } = {},
+    deps: {
+      sessions?: Pick<IResearchSessionRepository, "findById">;
+      plans?: Pick<IResearchPlanVersionRepository, "findById">;
+    } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.plans = deps.plans ?? researchPlanVersionRepo;
   }
 
   public async processResearchQuery(
@@ -571,7 +576,7 @@ export class ResearchQueryService {
         throw new AppError("Approved research plan could not be loaded.", 409);
       }
 
-      const activePlanVersion = await researchPlanVersionRepository.findById(
+      const activePlanVersion = await this.plans.findById(
         activePlanVersionId,
         dbSession,
       );
@@ -858,8 +863,7 @@ export class ResearchQueryService {
         throw new AppError("Approved research plan could not be loaded.", 409);
       }
 
-      const activePlanVersion =
-        await researchPlanVersionRepository.findById(activePlanVersionId);
+      const activePlanVersion = await this.plans.findById(activePlanVersionId);
 
       if (!activePlanVersion) {
         throw new AppError("Approved research plan was not found.", 404);
@@ -884,7 +888,7 @@ export class ResearchQueryService {
       executionResearchPlan.length === 0 &&
       session.getPendingPlanVersionId()
     ) {
-      const pendingPlan = await researchPlanVersionRepository.findById(
+      const pendingPlan = await this.plans.findById(
         session.getPendingPlanVersionId()!,
       );
 

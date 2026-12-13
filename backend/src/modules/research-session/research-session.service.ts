@@ -1,8 +1,8 @@
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
-import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
-import { researchSessionRepo } from "../../database";
+import { researchPlanVersionRepo, researchSessionRepo } from "../../database";
+import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { removeSessionNamingJob } from "../../queues/session-naming.queue";
 import { runInTransaction } from "../../database/mongo/transaction";
@@ -10,13 +10,22 @@ import { AppError } from "../../Error/appError";
 
 export interface ResearchSessionServiceDeps {
   sessions: IResearchSessionRepository;
+  plans: Pick<
+    IResearchPlanVersionRepository,
+    "findAllBySessionId" | "deleteBySessionId"
+  >;
 }
 
 export class ResearchSessionService {
   private readonly sessions: IResearchSessionRepository;
+  private readonly plans: Pick<
+    IResearchPlanVersionRepository,
+    "findAllBySessionId" | "deleteBySessionId"
+  >;
 
   constructor(deps: Partial<ResearchSessionServiceDeps> = {}) {
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.plans = deps.plans ?? researchPlanVersionRepo;
   }
 
   public async listSessions(
@@ -53,7 +62,7 @@ export class ResearchSessionService {
     // Fetch messages and plans concurrently
     const [messages, plans] = await Promise.all([
       researchMessageRepository.findBySessionId(sessionId),
-      researchPlanVersionRepository.findAllBySessionId(sessionId),
+      this.plans.findAllBySessionId(sessionId),
     ]);
 
     return {
@@ -129,7 +138,7 @@ export class ResearchSessionService {
           dbSession,
         );
       await researchMessageRepository.deleteBySessionId(sessionId, dbSession);
-      await researchPlanVersionRepository.deleteBySessionId(sessionId, dbSession);
+      await this.plans.deleteBySessionId(sessionId, dbSession);
       await researchExecutionRepository.deleteBySessionId(sessionId, dbSession);
       await idempotencyRequestRepository.deleteBySessionOrExecutions(
         sessionId,

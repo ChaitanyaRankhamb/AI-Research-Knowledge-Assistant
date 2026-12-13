@@ -1,8 +1,8 @@
 
-import type { ClientSession } from "mongoose";
-import { researchSessionRepo } from "../../database";
+import { researchPlanVersionRepo, researchSessionRepo } from "../../database";
+import type { TransactionSession } from "../../entities/common/persistence";
+import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { researchPlanVersionRepository } from "../../database/mongo/research-plan/researchPlanVersionModelRepo";
 import { researchMessageRepository } from "../../database/mongo/research-message/researchMessageModelRepo";
 import { researchExecutionRepository } from "../../database/mongo/research-execution/researchExecutionModelRepo";
 import { runInTransaction } from "../../database/mongo/transaction";
@@ -12,15 +12,23 @@ import type { ResearchPlanStep } from "./research-state";
 import { UserId } from "../../entities/user/userId";
 import { AppError } from "../../Error/appError";
 
+export type ResearchQueryPlanRepo = Pick<
+  IResearchPlanVersionRepository,
+  "findById" | "createPlanVersion" | "updatePlanVersion"
+>;
+
 export class ResearchQueryPlanService {
   private readonly sessions: Pick<IResearchSessionRepository, "updateSession">;
+  private readonly plans: ResearchQueryPlanRepo;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "updateSession">;
+      plans?: ResearchQueryPlanRepo;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.plans = deps.plans ?? researchPlanVersionRepo;
   }
 
   public async persistPlanVersion(
@@ -44,11 +52,10 @@ export class ResearchQueryPlanService {
 
       // Fetch and validate the previously pending plan, if one exists.
       if (previousPendingPlanId) {
-        previousPendingPlan =
-          await researchPlanVersionRepository.findById(
-            previousPendingPlanId,
-            dbSession,
-          );
+        previousPendingPlan = await this.plans.findById(
+          previousPendingPlanId,
+          dbSession,
+        );
 
         if (
           !previousPendingPlan ||
@@ -60,8 +67,7 @@ export class ResearchQueryPlanService {
 
       // Create the next version based on the session's current plan version.
       const version = session.getCurrentPlanVersion() + 1;
-      const planVersion =
-        await researchPlanVersionRepository.createPlanVersion(
+      const planVersion = await this.plans.createPlanVersion(
           {
             sessionId,
             version,
@@ -90,10 +96,7 @@ export class ResearchQueryPlanService {
         previousPendingPlan.getStatus() !== "superseded"
       ) {
         previousPendingPlan.supersede();
-        await researchPlanVersionRepository.updatePlanVersion(
-          previousPendingPlan,
-          dbSession,
-        );
+        await this.plans.updatePlanVersion(previousPendingPlan, dbSession);
       }
 
       // Update the session with the newly created pending plan.
@@ -141,7 +144,7 @@ export class ResearchQueryPlanService {
   public async approvePendingPlan(
     session: ResearchSession,
     userId: string,
-    outerDbSession?: ClientSession,
+    outerDbSession?: TransactionSession,
   ): Promise<void> {
     const pendingPlanId = session.getPendingPlanVersionId();
 
@@ -150,7 +153,7 @@ export class ResearchQueryPlanService {
       const activePlanVersionId = session.getActivePlanVersionId();
 
       if (activePlanVersionId) {
-        const activePlan = await researchPlanVersionRepository.findById(
+        const activePlan = await this.plans.findById(
           activePlanVersionId,
           outerDbSession,
         );
@@ -164,9 +167,8 @@ export class ResearchQueryPlanService {
       );
     }
 
-    const approveWork = async (dbSession: ClientSession) => {
-      const pendingPlan =
-        await researchPlanVersionRepository.findById(pendingPlanId, dbSession);
+    const approveWork = async (dbSession: TransactionSession) => {
+      const pendingPlan = await this.plans.findById(pendingPlanId, dbSession);
 
       // Ensure the plan exists and belongs to the requested session.
       if (
@@ -183,10 +185,7 @@ export class ResearchQueryPlanService {
 
       // Record the approving user and change the plan status.
       pendingPlan.approve(new UserId(userId));
-      await researchPlanVersionRepository.updatePlanVersion(
-        pendingPlan,
-        dbSession,
-      );
+      await this.plans.updatePlanVersion(pendingPlan, dbSession);
 
       // Set the approved plan as active in the research session.
       session.approvePlan(pendingPlanId);

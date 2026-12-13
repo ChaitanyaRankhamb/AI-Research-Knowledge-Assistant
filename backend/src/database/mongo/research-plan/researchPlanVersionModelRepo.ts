@@ -1,4 +1,5 @@
 import { ClientSession, Types } from "mongoose";
+import type { TransactionSession } from "../../../entities/common/persistence";
 import { ResearchPlanVersion } from "../../../entities/research-plan/researchPlanVersion";
 import { ResearchPlanVersionId } from "../../../entities/research-plan/researchPlanVersionId";
 import {
@@ -53,8 +54,15 @@ export class MongoResearchPlanVersionRepository
    */
   async createPlanVersion(
     data: CreateResearchPlanVersionData,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion> {
+    if (!Types.ObjectId.isValid(data.sessionId)) {
+      throw new AppError("Invalid session ID for research plan version.", 400);
+    }
+    if (data.approvedBy && !Types.ObjectId.isValid(data.approvedBy)) {
+      throw new AppError("Invalid approver user ID.", 400);
+    }
+
     const clientSession = session as ClientSession | undefined;
     const doc = new ResearchPlanVersionModel({
       sessionId: new Types.ObjectId(data.sessionId),
@@ -88,11 +96,20 @@ export class MongoResearchPlanVersionRepository
    */
   async updatePlanVersion(
     planVersion: ResearchPlanVersion,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion> {
+    const id = planVersion.id.toString();
+    if (!Types.ObjectId.isValid(id)) {
+      throw new AppError("Research plan version not found", 404);
+    }
+    const approvedBy = planVersion.getApprovedBy()?.toString();
+    if (approvedBy && !Types.ObjectId.isValid(approvedBy)) {
+      throw new AppError("Invalid approver user ID.", 400);
+    }
+
     const clientSession = session as ClientSession | undefined;
     const doc = await ResearchPlanVersionModel.findByIdAndUpdate(
-      planVersion.id.toString(),
+      id,
       {
         status: planVersion.getStatus(),
         plan: {
@@ -106,9 +123,7 @@ export class MongoResearchPlanVersionRepository
           })),
         },
         changeSummary: planVersion.getChangeSummary() ?? null,
-        approvedBy: planVersion.getApprovedBy()
-          ? new Types.ObjectId(planVersion.getApprovedBy()!.toString())
-          : null,
+        approvedBy: approvedBy ? new Types.ObjectId(approvedBy) : null,
         approvedAt: planVersion.getApprovedAt() ?? null,
       },
       { returnDocument: "after", session: clientSession },
@@ -126,7 +141,7 @@ export class MongoResearchPlanVersionRepository
    */
   async findById(
     id: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion | null> {
     if (!Types.ObjectId.isValid(id)) return null;
 
@@ -143,7 +158,7 @@ export class MongoResearchPlanVersionRepository
   async findBySessionIdAndVersion(
     sessionId: string,
     version: number,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion | null> {
     if (!Types.ObjectId.isValid(sessionId)) return null;
 
@@ -161,7 +176,7 @@ export class MongoResearchPlanVersionRepository
    */
   async findLatestBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion | null> {
     if (!Types.ObjectId.isValid(sessionId)) return null;
 
@@ -180,7 +195,7 @@ export class MongoResearchPlanVersionRepository
    */
   async findAllBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<ResearchPlanVersion[]> {
     if (!Types.ObjectId.isValid(sessionId)) return [];
 
@@ -199,7 +214,7 @@ export class MongoResearchPlanVersionRepository
    */
   async deleteBySessionId(
     sessionId: string,
-    session?: unknown,
+    session?: TransactionSession,
   ): Promise<number> {
     if (!Types.ObjectId.isValid(sessionId)) return 0;
 
