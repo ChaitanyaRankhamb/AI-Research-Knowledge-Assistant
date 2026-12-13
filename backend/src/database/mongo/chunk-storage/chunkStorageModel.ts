@@ -1,7 +1,10 @@
 import mongoose, { Document, Schema } from "mongoose";
-import type { ChunkMetadata } from "../../../modules/research-query/langchain/text-splitter";
+import type {
+  ChunkStageStatus,
+  ChunkStorageMetadata,
+} from "../../../entities/chunk-storage/chunkStorage";
 
-export type ChunkStageStatus = "pending" | "processing" | "completed";
+export type { ChunkStageStatus };
 
 export interface IChunkStorage extends Document {
   ingestionId: string;
@@ -10,7 +13,7 @@ export interface IChunkStorage extends Document {
   chunkIndex: number;
   chunkId: string;
   chunkText: string;
-  metadata: ChunkMetadata;
+  metadata: ChunkStorageMetadata;
   embedding: number[] | null;
   embeddingStatus: ChunkStageStatus;
   storageStatus: ChunkStageStatus;

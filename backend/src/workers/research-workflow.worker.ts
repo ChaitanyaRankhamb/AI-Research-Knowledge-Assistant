@@ -1,11 +1,15 @@
 import { Job, UnrecoverableError } from "bullmq";
-import { researchExecutionRepo, researchSessionRepo } from "../database";
+import {
+  chunkStorageRepo,
+  researchExecutionRepo,
+  researchSessionRepo,
+} from "../database";
+import type { IChunkStorageRepository } from "../entities/chunk-storage/chunkStorageRepo";
 import type { IResearchExecutionRepository } from "../entities/research-execution/researchExecutionRepo";
 import type { IResearchSessionRepository } from "../entities/research-session/researchSessionRepo";
 import { toResearchExecutionError } from "../entities/research-execution/researchExecution";
 import { AppError } from "../Error/appError";
 import type { ResearchSession } from "../entities/research-session/researchSession";
-import { chunkStorageRepository } from "../database/mongo/chunk-storage/chunkStorageModelRepo";
 import { DocumentLoader } from "../modules/research-query/langchain/document-loader";
 import { fileService } from "../modules/research-query/minio/file.service";
 import { researchQueryService } from "../modules/research-query/research-query.service";
@@ -18,15 +22,26 @@ export interface ResearchWorkflowWorkerDeps {
     IResearchExecutionRepository,
     "findByExecutionId" | "setExecutionStatus"
   >;
+  chunkStorage: Pick<IChunkStorageRepository, "countByIngestionId">;
+  getDocumentBuffer: (objectName: string) => Promise<Buffer>;
+  processQuery: typeof researchQueryService.processResearchQuery;
 }
 
 export async function processResearchWorkflowJob(
   job: Job<ResearchWorkflowJobData>,
-  deps: ResearchWorkflowWorkerDeps = {
-    sessions: researchSessionRepo,
-    executions: researchExecutionRepo,
-  },
+  depsInput: Partial<ResearchWorkflowWorkerDeps> = {},
 ): Promise<void> {
+  const deps: ResearchWorkflowWorkerDeps = {
+    sessions: depsInput.sessions ?? researchSessionRepo,
+    executions: depsInput.executions ?? researchExecutionRepo,
+    chunkStorage: depsInput.chunkStorage ?? chunkStorageRepo,
+    getDocumentBuffer:
+      depsInput.getDocumentBuffer ??
+      ((objectName: string) => fileService.getDocumentBuffer(objectName)),
+    processQuery:
+      depsInput.processQuery ??
+      researchQueryService.processResearchQuery.bind(researchQueryService),
+  };
   // Extract execution ID and workflow phase from the queued job.
   const { executionId, phase } = job.data;
 
@@ -92,14 +107,14 @@ export async function processResearchWorkflowJob(
       const chunksAlreadySplit =
         isLargeIngestDoc &&
         phase === "execute" &&
-        (await chunkStorageRepository.countByIngestionId(executionId)) > 0;
+        (await deps.chunkStorage.countByIngestionId(executionId)) > 0;
 
       // Skip re-downloading large files from MinIO on retry when chunks are already committed,
       // and defer large-file download in execute phase to extractDocument inside IngestionGraphWorkflow.
       const buffer =
         chunksAlreadySplit || (isLargeIngestDoc && phase === "execute")
           ? Buffer.alloc(0)
-          : await fileService.getDocumentBuffer(storedDocument.objectName.trim());
+          : await deps.getDocumentBuffer(storedDocument.objectName.trim());
 
       // Prevent processing an empty document when buffer download was required.
       if (!chunksAlreadySplit && !(isLargeIngestDoc && phase === "execute") && buffer.length === 0) {
@@ -125,7 +140,7 @@ export async function processResearchWorkflowJob(
     );
 
     // Execute the appropriate LangGraph workflow based on the requested phase.
-    await researchQueryService.processResearchQuery(
+    await deps.processQuery(
       session.getUserId().toString(),
       execution.input.query,
       execution.input.pastedText,

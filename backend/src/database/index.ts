@@ -1,9 +1,11 @@
+import type { IChunkStorageRepository } from "../entities/chunk-storage/chunkStorageRepo";
 import type { IIdempotencyRecordRepository } from "../entities/idempotency-records/idempotencyRecordRepo";
 import type { IResearchExecutionRepository } from "../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../entities/research-session/researchSessionRepo";
 import type { UserRepository } from "../entities/user/userRepo";
+import { mongoChunkStorageRepository } from "./mongo/chunk-storage/chunkStorageModelRepo";
 import { mongoIdempotencyRecordRepository } from "./mongo/idempotency-request/idempotencyRequestModelRepo";
 import { mongoResearchExecutionRepository } from "./mongo/research-execution/researchExecutionModelRepo";
 import { mongoResearchMessageRepository } from "./mongo/research-message/researchMessageModelRepo";
@@ -28,3 +30,6 @@ export const researchMessageRepo: IResearchMessageRepository =
 
 export const idempotencyRecordRepo: IIdempotencyRecordRepository =
   mongoIdempotencyRecordRepository;
+
+export const chunkStorageRepo: IChunkStorageRepository =
+  mongoChunkStorageRepository;

@@ -2,11 +2,9 @@
 import { Document } from "@langchain/core/documents";
 import { Annotation, END, START, StateGraph, type CompiledStateGraph } from "@langchain/langgraph";
 import { randomUUID } from "node:crypto";
-import {
-  chunkStorageRepository,
-  type MongoChunkStorageRepository,
-} from "../../../database/mongo/chunk-storage/chunkStorageModelRepo";
-import { researchExecutionRepo } from "../../../database";
+import { chunkStorageRepo, researchExecutionRepo } from "../../../database";
+import type { TransactionSession } from "../../../entities/common/persistence";
+import type { IChunkStorageRepository } from "../../../entities/chunk-storage/chunkStorageRepo";
 import type { IResearchExecutionRepository } from "../../../entities/research-execution/researchExecutionRepo";
 import { runInTransaction } from "../../../database/mongo/transaction";
 import { INGESTION_EXECUTION_STEPS } from "../../../entities/research-execution/researchExecution";
@@ -71,7 +69,7 @@ export interface IngestionGraphConfig {
 // Dependencies are injected to make the workflow easier to test and maintain.
 export interface IngestionGraphDependencies {
   chunkStorageRepo: Pick<
-    MongoChunkStorageRepository,
+    IChunkStorageRepository,
     | "insertAllInTransaction"
     | "countByIngestionId"
     | "claimChunksForEmbedding"
@@ -98,7 +96,9 @@ export interface IngestionGraphDependencies {
   embeddingService: Pick<EmbeddingPort, "embedBatch">;
   vectorStore: Pick<VectorStorePort, "storeRecords"> &
     Partial<Pick<VectorStorePort, "providerName">>;
-  runTransaction: typeof runInTransaction;
+  runTransaction: <T>(
+    work: (session: TransactionSession) => Promise<T>,
+  ) => Promise<T>;
 }
 
 /**
@@ -127,7 +127,7 @@ export class IngestionGraphWorkflow {
   ) {
     // Use injected dependencies when provided; otherwise use default services.
     this.deps = {
-      chunkStorageRepo: deps.chunkStorageRepo ?? chunkStorageRepository,
+      chunkStorageRepo: deps.chunkStorageRepo ?? chunkStorageRepo,
       executionRepo: deps.executionRepo ?? researchExecutionRepo,
       fileService: deps.fileService ?? fileService,
       documentLoader: deps.documentLoader ?? documentLoader,

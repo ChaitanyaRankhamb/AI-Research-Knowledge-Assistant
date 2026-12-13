@@ -1,8 +1,6 @@
 
-import type { CreateChunkStorageInput } from "../../../../../database/mongo/chunk-storage/chunkStorageModelRepo";
-import {
-  buildDeterministicChunkId,
-} from "../../../../../database/mongo/chunk-storage/chunkStorageModelRepo";
+import { buildDeterministicChunkId } from "../../../../../entities/chunk-storage/chunkStorage";
+import type { CreateChunkStorageInput } from "../../../../../entities/chunk-storage/chunkStorageRepo";
 import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
