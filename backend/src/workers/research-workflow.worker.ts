@@ -11,7 +11,7 @@ import { toResearchExecutionError } from "../entities/research-execution/researc
 import { AppError } from "../Error/appError";
 import type { ResearchSession } from "../entities/research-session/researchSession";
 import { DocumentLoader } from "../modules/research-query/langchain/document-loader";
-import { fileService } from "../modules/research-query/minio/file.service";
+import { fileService } from "../modules/research-query/object-storage";
 import { researchQueryService } from "../modules/research-query/research-query.service";
 import type { ResearchWorkflowJobData } from "../queues/research-workflow.queue";
 
@@ -88,7 +88,7 @@ export async function processResearchWorkflowJob(
       return;
     }
 
-    // Retrieve the uploaded document from MinIO when the execution requires it.
+    // Retrieve the uploaded document from object storage when the execution requires it.
     let document;
     if (execution.input.document) {
       const storedDocument = execution.input.document;
@@ -109,7 +109,7 @@ export async function processResearchWorkflowJob(
         phase === "execute" &&
         (await deps.chunkStorage.countByIngestionId(executionId)) > 0;
 
-      // Skip re-downloading large files from MinIO on retry when chunks are already committed,
+      // Skip re-downloading large files from object storage on retry when chunks are already committed,
       // and defer large-file download in execute phase to extractDocument inside IngestionGraphWorkflow.
       const buffer =
         chunksAlreadySplit || (isLargeIngestDoc && phase === "execute")

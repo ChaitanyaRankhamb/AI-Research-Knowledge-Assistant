@@ -23,7 +23,7 @@ export const INGESTION_EXECUTION_STEPS: ResearchExecutionStepData[] = [
   {
     id: "extractDocument",
     title: "Extract Document",
-    description: "Download original document from MinIO and extract text in memory.",
+    description: "Download original document from object storage and extract text in memory.",
   },
   {
     id: "splitIntoChunks",

@@ -29,7 +29,10 @@ import {
   vectorStoreProvider,
   type VectorStorePort,
 } from "../langchain/vector-store";
-import { fileService, type FileService } from "../minio/file.service";
+import {
+  fileService,
+  type DocumentFileStoragePort,
+} from "../object-storage";
 import { extractDocumentNode } from "./nodes/ingestionNodes/extract-document.node.js";
 import { splitIntoChunksNode } from "./nodes/ingestionNodes/split-into-chunks.node.js";
 import { processEmbeddingsNode } from "./nodes/ingestionNodes/process-embeddings.node.js";
@@ -41,7 +44,7 @@ export const IngestionGraphState = Annotation.Root({
   workerId: Annotation<string>(), // Identifies the worker processing this ingestion.
   documentId: Annotation<string>(), // ID of the original document.
   documentVersion: Annotation<number>(), // Version of the document being processed.
-  storagePath: Annotation<string | undefined>(), // MinIO path of the uploaded document.
+  storagePath: Annotation<string | undefined>(), // Object storage path of the uploaded document.
   fileName: Annotation<string>(), // Original document name.
   mimeType: Annotation<string>(), // Document format, such as PDF or DOCX.
   sizeBytes: Annotation<number>(), // Original document size.
@@ -93,7 +96,8 @@ export interface IngestionGraphDependencies {
     | "completeStep"
     | "failStep"
   >;
-  fileService: Pick<FileService, "getDocumentBuffer">;
+  fileService: Pick<DocumentFileStoragePort, "getDocumentBuffer"> &
+    Partial<Pick<DocumentFileStoragePort, "providerName">>;
   documentLoader: Pick<DocumentLoader, "loadDocument">;
   textSplitter: Pick<TextSplitterService, "splitDocuments">;
   embeddingService: Pick<EmbeddingPort, "embedBatch">;

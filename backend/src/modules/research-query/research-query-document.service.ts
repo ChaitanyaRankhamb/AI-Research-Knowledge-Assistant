@@ -1,5 +1,8 @@
 
-import { fileService } from "./minio/file.service";
+import {
+  fileService,
+  type DocumentFileStoragePort,
+} from "./object-storage";
 import { researchExecutionRepo } from "../../database";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 
@@ -10,11 +13,18 @@ export interface ResearchDocumentInput {
   sizeBytes: number;
 }
 
+export type ResearchDocumentStoragePort = Pick<
+  DocumentFileStoragePort,
+  "uploadDocument"
+> &
+  Partial<Pick<DocumentFileStoragePort, "providerName">>;
+
 export class ResearchQueryDocumentService {
   private readonly executions: Pick<
     IResearchExecutionRepository,
     "findByExecutionId" | "setExecutionStatus"
   >;
+  private readonly fileStorage: ResearchDocumentStoragePort;
 
   constructor(
     deps: {
@@ -22,9 +32,11 @@ export class ResearchQueryDocumentService {
         IResearchExecutionRepository,
         "findByExecutionId" | "setExecutionStatus"
       >;
+      fileStorage?: ResearchDocumentStoragePort;
     } = {},
   ) {
     this.executions = deps.executions ?? researchExecutionRepo;
+    this.fileStorage = deps.fileStorage ?? fileService;
   }
 
   public async uploadDocument(
@@ -42,8 +54,10 @@ export class ResearchQueryDocumentService {
       `[ResearchQueryDocumentService] Document uploaded: ${document.originalname}, size: ${document.size} bytes`,
     );
 
-    // Upload the document to MinIO and retrieve its object reference.
-    const fileUploadResult = await fileService.uploadDocument(
+    const storageName = this.fileStorage.providerName ?? "object storage";
+
+    // Upload the document to object storage and retrieve its reference.
+    const fileUploadResult = await this.fileStorage.uploadDocument(
       userId,
       document,
     );
@@ -74,11 +88,11 @@ export class ResearchQueryDocumentService {
       }
 
       throw new Error(
-        `Failed to upload document to MinIO: ${fileUploadResult.message}`,
+        `Failed to upload document to ${storageName}: ${fileUploadResult.message}`,
       );
     }
 
-    // Ensure the upload response contains a usable MinIO object reference.
+    // Ensure the upload response contains a usable object storage reference.
     const uploadedDocument = fileUploadResult.data;
     if (
       !uploadedDocument ||
@@ -92,7 +106,7 @@ export class ResearchQueryDocumentService {
       uploadedDocument.sizeBytes < 0
     ) {
       const message =
-        "Document upload completed without valid MinIO object metadata.";
+        `Document upload completed without valid ${storageName} object metadata.`;
       if (executionId) {
         const existingExecution =
           await this.executions.findByExecutionId(executionId);

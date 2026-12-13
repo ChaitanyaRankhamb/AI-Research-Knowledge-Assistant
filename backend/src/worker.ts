@@ -10,7 +10,7 @@ dotenv.config({
 import { Worker } from "bullmq";
 import { queueConnection } from "./config/bullmq.connection";
 import { connectDatabase, disconnectDatabase } from "./database";
-import { initializeMinio } from "./config/minio.config";
+import { objectStorageProvider } from "./modules/research-query/object-storage";
 import { RESEARCH_WORKFLOW_QUEUE_NAME } from "./queues/research-workflow.queue";
 import type { ResearchWorkflowJobData } from "./queues/research-workflow.queue";
 import { SESSION_NAMING_QUEUE_NAME } from "./queues/session-naming.queue";
@@ -69,7 +69,7 @@ const startWorkers = async () => {
     console.log("Database connected for Queue Workers");
     if (isShuttingDown) return;
 
-    await initializeMinio();
+    await objectStorageProvider.initialize();
     if (isShuttingDown) return;
 
     const researchWorkflowWorker = new Worker<ResearchWorkflowJobData>(

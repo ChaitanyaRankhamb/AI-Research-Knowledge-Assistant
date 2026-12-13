@@ -158,20 +158,22 @@ export async function performExtractionInMemory(
   if (state.hasLargeDocument) {
     let rawDoc = state.rawDocument;
 
-    // If the document buffer is unavailable, retrieve the original file from MinIO.
+    const storageName = deps.fileService.providerName ?? "object storage";
+
+    // If the document buffer is unavailable, retrieve the original file from object storage.
     if (!rawDoc || !rawDoc.buffer || rawDoc.buffer.length === 0) {
       if (!state.storagePath) {
         throw new Error(
-          `Missing MinIO storagePath for document "${state.fileName}".`,
+          `Missing ${storageName} storagePath for document "${state.fileName}".`,
         );
       }
 
       const buffer = await deps.fileService.getDocumentBuffer(state.storagePath);
 
-      // Ensure that MinIO returned valid document content.
+      // Ensure that object storage returned valid document content.
       if (!buffer || buffer.length === 0) {
         throw new Error(
-          `Retrieved empty buffer from MinIO for "${state.fileName}".`,
+          `Retrieved empty buffer from ${storageName} for "${state.fileName}".`,
         );
       }
 

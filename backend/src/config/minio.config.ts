@@ -1,52 +1,60 @@
-import * as Minio from 'minio';
-import dotenv from 'dotenv';
+import * as Minio from "minio";
+import dotenv from "dotenv";
+
 dotenv.config();
 
-// Initialize Minio variables from environment variables
+let cachedClient: Minio.Client | undefined;
+let cachedBucketName: string | undefined;
 
-const minioEndpoint = process.env.MINIO_ENDPOINT?.trim();
-if (!minioEndpoint) {
-    throw new Error('MINIO_ENDPOINT is not defined in the environment variables.');
+function readRequiredEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`${name} is not defined in the environment variables.`);
+  }
+  return value;
 }
 
-const minioPort = process.env.MINIO_PORT?.trim();
-if (!minioPort) {
-    throw new Error('MINIO_PORT is not defined in the environment variables.');
+/**
+ * Lazily returns the configured MinIO client so importing config modules
+ * without MinIO env vars does not throw at startup/test import time.
+ */
+export function getMinioClient(): Minio.Client {
+  if (!cachedClient) {
+    cachedClient = new Minio.Client({
+      endPoint: readRequiredEnv("MINIO_ENDPOINT"),
+      port: Number.parseInt(readRequiredEnv("MINIO_PORT"), 10),
+      useSSL: process.env.MINIO_USE_SSL === "true",
+      accessKey: readRequiredEnv("MINIO_ACCESS_KEY"),
+      secretKey: readRequiredEnv("MINIO_SECRET_KEY"),
+    });
+  }
+  return cachedClient;
 }
 
-const minioAccessKey = process.env.MINIO_ACCESS_KEY?.trim();
-if (!minioAccessKey) {
-    throw new Error('MINIO_ACCESS_KEY is not defined in the environment variables.');
+/**
+ * Lazily returns the configured MinIO bucket name.
+ */
+export function getMinioBucketName(): string {
+  if (!cachedBucketName) {
+    cachedBucketName = readRequiredEnv("MINIO_BUCKET_NAME");
+  }
+  return cachedBucketName;
 }
 
-const minioSecretKey = process.env.MINIO_SECRET_KEY?.trim();
-if (!minioSecretKey) {
-    throw new Error('MINIO_SECRET_KEY is not defined in the environment variables.');
-}
-
-export const minioClient = new Minio.Client({
-    endPoint: minioEndpoint,
-    port: parseInt(minioPort),
-    useSSL: process.env.MINIO_USE_SSL === 'true',
-    accessKey: minioAccessKey,
-    secretKey: minioSecretKey,
-});
-
-export const BUCKET_NAME = process.env.MINIO_BUCKET_NAME?.trim();
-
-if (!BUCKET_NAME) {
-    throw new Error('MINIO_BUCKET_NAME is not defined in the environment variables.');
-}
-
-export const initializeMinio = async () => {
-    try {
-        console.log("Minio connected successfully.");
-        const exists = await minioClient.bucketExists(BUCKET_NAME);
-        if (!exists) {
-            await minioClient.makeBucket(BUCKET_NAME, 'us-east-1');
-            console.log(`Bucket ${BUCKET_NAME} created successfully.`);
-        }
-    } catch (error) {
-        console.error('Error initializing Minio:', error);
+/**
+ * Ensures the configured MinIO bucket exists before handling object operations.
+ */
+export const initializeMinio = async (): Promise<void> => {
+  try {
+    const client = getMinioClient();
+    const bucketName = getMinioBucketName();
+    console.log("Minio connected successfully.");
+    const exists = await client.bucketExists(bucketName);
+    if (!exists) {
+      await client.makeBucket(bucketName, "us-east-1");
+      console.log(`Bucket ${bucketName} created successfully.`);
     }
+  } catch (error) {
+    console.error("Error initializing Minio:", error);
+  }
 };

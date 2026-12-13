@@ -12,7 +12,7 @@ import { connectDatabase, disconnectDatabase } from "./database";
 import cors from "cors";
 import passport from "./config/passport.config";
 import { errorHandler } from "./middlewares/errorHandling.middleware";
-import { initializeMinio } from "./config/minio.config";
+import { objectStorageProvider } from "./modules/research-query/object-storage";
 import researchSessionNameRouter from "./modules/research-session-name/route";
 import researchSessionRouter from "./modules/research-session/research-session.route";
 import researchExecutionRouter from "./modules/research-execution/route";
@@ -24,7 +24,7 @@ const app = express();
 // Establish connections with all required external services before starting the server.
 await connectDatabase();
 await redisConnection();
-await initializeMinio();
+await objectStorageProvider.initialize();
 
 // Configure CORS to allow requests from the frontend with credentials (cookies).
 const frontendOrigin = process.env.FRONTEND_URL
