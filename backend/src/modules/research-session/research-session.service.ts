@@ -1,10 +1,12 @@
-import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
 import {
+  idempotencyRecordRepo,
   researchExecutionRepo,
   researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
 } from "../../database";
+import type { TransactionSession } from "../../entities/common/persistence";
+import type { IIdempotencyRecordRepository } from "../../entities/idempotency-records/idempotencyRecordRepo";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
@@ -27,6 +29,14 @@ export interface ResearchSessionServiceDeps {
     IResearchExecutionRepository,
     "findExecutionIdsBySessionId" | "deleteBySessionId"
   >;
+  idempotencyRecords: Pick<
+    IIdempotencyRecordRepository,
+    "deleteBySessionOrExecutions"
+  >;
+  runTransaction: <T>(
+    work: (session: TransactionSession) => Promise<T>,
+  ) => Promise<T>;
+  removeNamingJob: (sessionId: string) => Promise<boolean>;
 }
 
 export class ResearchSessionService {
@@ -34,12 +44,18 @@ export class ResearchSessionService {
   private readonly messages: ResearchSessionServiceDeps["messages"];
   private readonly plans: ResearchSessionServiceDeps["plans"];
   private readonly executions: ResearchSessionServiceDeps["executions"];
+  private readonly idempotencyRecords: ResearchSessionServiceDeps["idempotencyRecords"];
+  private readonly runTransaction: ResearchSessionServiceDeps["runTransaction"];
+  private readonly removeNamingJob: ResearchSessionServiceDeps["removeNamingJob"];
 
   constructor(deps: Partial<ResearchSessionServiceDeps> = {}) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.messages = deps.messages ?? researchMessageRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
+    this.idempotencyRecords = deps.idempotencyRecords ?? idempotencyRecordRepo;
+    this.runTransaction = deps.runTransaction ?? runInTransaction;
+    this.removeNamingJob = deps.removeNamingJob ?? removeSessionNamingJob;
   }
 
   public async listSessions(
@@ -145,7 +161,7 @@ export class ResearchSessionService {
   public async deleteSession(userId: string, sessionId: string): Promise<void> {
     await this.getOwnedSession(userId, sessionId);
 
-    await runInTransaction(async (dbSession) => {
+    await this.runTransaction(async (dbSession) => {
       const executionIds = await this.executions.findExecutionIdsBySessionId(
         sessionId,
         dbSession,
@@ -153,7 +169,7 @@ export class ResearchSessionService {
       await this.messages.deleteBySessionId(sessionId, dbSession);
       await this.plans.deleteBySessionId(sessionId, dbSession);
       await this.executions.deleteBySessionId(sessionId, dbSession);
-      await idempotencyRequestRepository.deleteBySessionOrExecutions(
+      await this.idempotencyRecords.deleteBySessionOrExecutions(
         sessionId,
         executionIds,
         dbSession,
@@ -166,7 +182,7 @@ export class ResearchSessionService {
     });
 
     try {
-      const removed = await removeSessionNamingJob(sessionId);
+      const removed = await this.removeNamingJob(sessionId);
       if (!removed) {
         console.warn(
           `[ResearchSessionService] Naming job for deleted session "${sessionId}" is already active.`,

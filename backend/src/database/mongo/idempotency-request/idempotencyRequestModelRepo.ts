@@ -1,105 +1,136 @@
 import { ClientSession, Types } from "mongoose";
+import type { TransactionSession } from "../../../entities/common/persistence";
+import {
+  DuplicateIdempotencyRecordError,
+  IdempotencyRecord,
+} from "../../../entities/idempotency-records/idempotencyRecord";
+import { IdempotencyRecordId } from "../../../entities/idempotency-records/idempotencyRecordId";
+import type {
+  CreateIdempotencyRecordData,
+  FindIdempotencyRecordScope,
+  IIdempotencyRecordRepository,
+} from "../../../entities/idempotency-records/idempotencyRecordRepo";
+import { UserId } from "../../../entities/user/userId";
 import { AppError } from "../../../Error/appError";
 import {
   IdempotencyRequestModel,
-  type IdempotencyOperationType,
   type IIdempotencyRequest,
 } from "./idempotencyRequestModel";
 
-export interface CreateIdempotencyRequestParams {
-  idempotencyKey: string;
-  userId: string;
-  sessionId?: string;
-  operation: IdempotencyOperationType;
-  requestHash: string;
-  executionId: string;
+/**
+ * Maps a Mongoose IdempotencyRequest document to a DB-agnostic IdempotencyRecord entity.
+ */
+function docToIdempotencyRecord(doc: IIdempotencyRequest): IdempotencyRecord {
+  return new IdempotencyRecord(
+    new IdempotencyRecordId(doc._id.toString()),
+    doc.idempotencyKey,
+    new UserId(doc.userId.toString()),
+    doc.sessionId ?? null,
+    doc.operation,
+    doc.requestHash,
+    doc.executionId,
+    doc.createdAt,
+    doc.updatedAt,
+  );
 }
 
-export class MongoIdempotencyRequestRepository {
+/**
+ * MongoDB Mongoose adapter implementing IIdempotencyRecordRepository.
+ */
+export class MongoIdempotencyRecordRepository
+  implements IIdempotencyRecordRepository
+{
   async findByScope(
-    params: {
-      idempotencyKey: string;
-      userId: string;
-      sessionId?: string;
-      operation: IdempotencyOperationType;
-    },
-    session?: ClientSession,
-  ): Promise<IIdempotencyRequest | null> {
-    if (!Types.ObjectId.isValid(params.userId)) {
+    scope: FindIdempotencyRecordScope,
+    session?: TransactionSession,
+  ): Promise<IdempotencyRecord | null> {
+    if (!Types.ObjectId.isValid(scope.userId)) {
       return null;
     }
 
-    return IdempotencyRequestModel.findOne({
-      userId: new Types.ObjectId(params.userId),
-      sessionId: params.sessionId ?? null,
-      operation: params.operation,
-      idempotencyKey: params.idempotencyKey,
+    const clientSession = session as ClientSession | undefined;
+    const doc = await IdempotencyRequestModel.findOne({
+      userId: new Types.ObjectId(scope.userId),
+      sessionId: scope.sessionId ?? null,
+      operation: scope.operation,
+      idempotencyKey: scope.idempotencyKey,
     })
-      .session(session ?? null)
+      .session(clientSession ?? null)
       .exec();
+
+    return doc ? docToIdempotencyRecord(doc) : null;
   }
 
   /**
-   * Inserts an IdempotencyRequest record bound to its executionId within the
-   * caller's MongoDB transaction. Concurrent duplicates hit MongoDB error 11000
-   * and roll back cleanly.
+   * Inserts an idempotency record bound to its executionId within the caller's
+   * transaction and translates MongoDB duplicate-key conflicts into a domain error.
    */
   async createRecord(
-    params: CreateIdempotencyRequestParams,
-    session?: ClientSession,
-  ): Promise<IIdempotencyRequest> {
-    if (!Types.ObjectId.isValid(params.userId)) {
+    data: CreateIdempotencyRecordData,
+    session?: TransactionSession,
+  ): Promise<IdempotencyRecord> {
+    if (!Types.ObjectId.isValid(data.userId)) {
       throw new AppError("Invalid user ID for idempotency request.", 400);
     }
 
-    const [created] = await IdempotencyRequestModel.create(
-      [
-        {
-          idempotencyKey: params.idempotencyKey,
-          userId: new Types.ObjectId(params.userId),
-          sessionId: params.sessionId ?? null,
-          operation: params.operation,
-          requestHash: params.requestHash,
-          executionId: params.executionId,
-        },
-      ],
-      session ? { session } : undefined,
-    );
+    const clientSession = session as ClientSession | undefined;
 
-    return created;
+    try {
+      const [created] = await IdempotencyRequestModel.create(
+        [
+          {
+            idempotencyKey: data.idempotencyKey,
+            userId: new Types.ObjectId(data.userId),
+            sessionId: data.sessionId ?? null,
+            operation: data.operation,
+            requestHash: data.requestHash,
+            executionId: data.executionId,
+          },
+        ],
+        clientSession ? { session: clientSession } : undefined,
+      );
+
+      return docToIdempotencyRecord(created);
+    } catch (error: unknown) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === 11000
+      ) {
+        throw new DuplicateIdempotencyRecordError();
+      }
+      throw error;
+    }
   }
 
-  // Deletes idempotency records associated with a session or its executions.
+  /**
+   * Deletes idempotency records associated with a session or its executions.
+   */
   async deleteBySessionOrExecutions(
     sessionId: string,
     executionIds: string[],
-    session?: ClientSession,
+    session?: TransactionSession,
   ): Promise<number> {
-    const conditions: Record<string, unknown>[] = [{ sessionId }];
+    const conditions: Record<string, unknown>[] = [];
+    if (sessionId.trim()) {
+      conditions.push({ sessionId });
+    }
     if (executionIds.length > 0) {
       conditions.push({ executionId: { $in: executionIds } });
     }
+    if (conditions.length === 0) {
+      return 0;
+    }
 
+    const clientSession = session as ClientSession | undefined;
     const result = await IdempotencyRequestModel.deleteMany(
       { $or: conditions },
-      { session },
+      { session: clientSession },
     ).exec();
     return result.deletedCount;
   }
-
-  // Rejects reuse of an idempotency key with a different payload.
-  public assertMatchingPayload(
-    record: IIdempotencyRequest,
-    requestHash: string,
-  ): void {
-    if (record.requestHash !== requestHash) {
-      throw new AppError(
-        "Idempotency-Key was already used with a different request payload.",
-        409,
-      );
-    }
-  }
 }
 
-export const idempotencyRequestRepository =
-  new MongoIdempotencyRequestRepository();
+export const mongoIdempotencyRecordRepository =
+  new MongoIdempotencyRecordRepository();

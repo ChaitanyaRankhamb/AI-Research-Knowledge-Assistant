@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ClientSession } from "mongoose";
 import type {
   ChatMessage,
   PlanApprovalStatus,
@@ -8,20 +7,23 @@ import type {
 import type { ResearchDocumentFile } from "./langchain/document-loader";
 import { runInTransaction } from "../../database/mongo/transaction";
 import {
+  idempotencyRecordRepo,
   researchExecutionRepo,
   researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
 } from "../../database";
+import type { TransactionSession } from "../../entities/common/persistence";
+import {
+  DuplicateIdempotencyRecordError,
+  type IdempotencyOperationType,
+  type IdempotencyRecord,
+} from "../../entities/idempotency-records/idempotencyRecord";
+import type { IIdempotencyRecordRepository } from "../../entities/idempotency-records/idempotencyRecordRepo";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { idempotencyRequestRepository } from "../../database/mongo/idempotency-request/idempotencyRequestModelRepo";
-import type {
-  IdempotencyOperationType,
-  IIdempotencyRequest,
-} from "../../database/mongo/idempotency-request/idempotencyRequestModel";
 import type { ResearchExecutionInput } from "../../entities/research-execution/researchExecution";
 import {
   enqueueResearchWorkflow,
@@ -91,12 +93,7 @@ export function computeResearchRequestHash(input: {
 }
 
 function isDuplicateKeyError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === 11000
-  );
+  return error instanceof DuplicateIdempotencyRecordError;
 }
 
 export type ResearchQueryExecutionPort = Pick<
@@ -110,6 +107,11 @@ export type ResearchQueryExecutionPort = Pick<
   | "updateInput"
 >;
 
+export type ResearchQueryIdempotencyPort = Pick<
+  IIdempotencyRecordRepository,
+  "findByScope" | "createRecord"
+>;
+
 export class ResearchQueryService {
   private readonly sessions: Pick<IResearchSessionRepository, "findById">;
   private readonly messages: Pick<
@@ -118,6 +120,10 @@ export class ResearchQueryService {
   >;
   private readonly plans: Pick<IResearchPlanVersionRepository, "findById">;
   private readonly executions: ResearchQueryExecutionPort;
+  private readonly idempotencyRecords: ResearchQueryIdempotencyPort;
+  private readonly runTransaction: <T>(
+    work: (session: TransactionSession) => Promise<T>,
+  ) => Promise<T>;
 
   constructor(
     deps: {
@@ -128,12 +134,18 @@ export class ResearchQueryService {
       >;
       plans?: Pick<IResearchPlanVersionRepository, "findById">;
       executions?: ResearchQueryExecutionPort;
+      idempotencyRecords?: ResearchQueryIdempotencyPort;
+      runTransaction?: <T>(
+        work: (session: TransactionSession) => Promise<T>,
+      ) => Promise<T>;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.messages = deps.messages ?? researchMessageRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
+    this.idempotencyRecords = deps.idempotencyRecords ?? idempotencyRecordRepo;
+    this.runTransaction = deps.runTransaction ?? runInTransaction;
   }
 
   public async processResearchQuery(
@@ -235,7 +247,7 @@ export class ResearchQueryService {
       });
 
     // Fast-path check for an already persisted idempotency key before uploading or opening a transaction.
-    const existingRecord = await idempotencyRequestRepository.findByScope({
+    const existingRecord = await this.idempotencyRecords.findByScope({
       idempotencyKey,
       userId,
       sessionId: scopeSessionId,
@@ -243,10 +255,7 @@ export class ResearchQueryService {
     });
 
     if (existingRecord) {
-      idempotencyRequestRepository.assertMatchingPayload(
-        existingRecord,
-        requestHash,
-      );
+      existingRecord.assertMatchingPayload(requestHash);
       return this.resolveExistingIdempotencyRequest(existingRecord, {
         userId,
         planApprovalStatus,
@@ -278,7 +287,7 @@ export class ResearchQueryService {
         };
 
     try {
-      txResult = await runInTransaction(async (dbSession) =>
+      txResult = await this.runTransaction(async (dbSession) =>
         this.persistRequestTransaction({
           dbSession,
           userId,
@@ -298,7 +307,7 @@ export class ResearchQueryService {
       );
     } catch (error: unknown) {
       if (isDuplicateKeyError(error)) {
-        const winnerRecord = await idempotencyRequestRepository.findByScope({
+        const winnerRecord = await this.idempotencyRecords.findByScope({
           idempotencyKey,
           userId,
           sessionId: scopeSessionId,
@@ -306,10 +315,7 @@ export class ResearchQueryService {
         });
 
         if (winnerRecord) {
-          idempotencyRequestRepository.assertMatchingPayload(
-            winnerRecord,
-            requestHash,
-          );
+          winnerRecord.assertMatchingPayload(requestHash);
           return this.resolveExistingIdempotencyRequest(winnerRecord, {
             userId,
             planApprovalStatus,
@@ -406,7 +412,7 @@ export class ResearchQueryService {
   }
 
   private async persistRequestTransaction(params: {
-    dbSession: ClientSession;
+    dbSession: TransactionSession;
     userId: string;
     cleanQuery: string | undefined;
     cleanPastedText: string | undefined;
@@ -533,7 +539,7 @@ export class ResearchQueryService {
       execution &&
       (execution.status === "processing" || execution.status === "completed")
     ) {
-      await idempotencyRequestRepository.createRecord(
+      await this.idempotencyRecords.createRecord(
         {
           idempotencyKey,
           userId,
@@ -656,7 +662,7 @@ export class ResearchQueryService {
         ((phase === "plan" || phase === "replan") &&
           session.getStatus() === "awaiting_plan_approval"))
     ) {
-      await idempotencyRequestRepository.createRecord(
+      await this.idempotencyRecords.createRecord(
         {
           idempotencyKey,
           userId,
@@ -688,9 +694,9 @@ export class ResearchQueryService {
       dbSession,
     );
 
-    // Insert IdempotencyRequest atomically inside the same transaction so
-    // concurrent duplicate inserts trigger error 11000 and roll back everything.
-    await idempotencyRequestRepository.createRecord(
+    // Insert the idempotency record atomically inside the same transaction so
+    // concurrent duplicate inserts trigger DuplicateIdempotencyRecordError and roll back cleanly.
+    await this.idempotencyRecords.createRecord(
       {
         idempotencyKey,
         userId,
@@ -713,19 +719,18 @@ export class ResearchQueryService {
   }
 
   private async resolveExistingIdempotencyRequest(
-    record: IIdempotencyRequest,
+    record: IdempotencyRecord,
     params: {
       userId: string;
       planApprovalStatus: PlanApprovalStatus;
     },
   ): Promise<unknown> {
-    const execution = await this.executions.findByExecutionId(
-      record.executionId,
-    );
+    const executionId = record.getExecutionId();
+    const execution = await this.executions.findByExecutionId(executionId);
 
     if (!execution) {
       throw new AppError(
-        `Linked research execution "${record.executionId}" was not found.`,
+        `Linked research execution "${executionId}" was not found.`,
         404,
       );
     }

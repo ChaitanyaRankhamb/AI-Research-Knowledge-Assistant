@@ -1,10 +1,7 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
+import type { IdempotencyOperationType } from "../../../entities/idempotency-records/idempotencyRecord";
 
-export type IdempotencyOperationType =
-  | "generate_plan"
-  | "edit_plan"
-  | "approve_plan"
-  | "auto";
+export type { IdempotencyOperationType };
 
 export interface IIdempotencyRequest extends Document {
   idempotencyKey: string;
