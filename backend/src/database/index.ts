@@ -1,3 +1,7 @@
+import type {
+  DatabaseLifecycle,
+  TransactionRunner,
+} from "../entities/common/persistence";
 import type { IChunkStorageRepository } from "../entities/chunk-storage/chunkStorageRepo";
 import type { IIdempotencyRecordRepository } from "../entities/idempotency-records/idempotencyRecordRepo";
 import type { IResearchExecutionRepository } from "../entities/research-execution/researchExecutionRepo";
@@ -7,13 +11,25 @@ import type { IResearchSessionRepository } from "../entities/research-session/re
 import type { UserRepository } from "../entities/user/userRepo";
 import { mongoChunkStorageRepository } from "./mongo/chunk-storage/chunkStorageModelRepo";
 import { mongoIdempotencyRecordRepository } from "./mongo/idempotency-request/idempotencyRequestModelRepo";
+import { mongoDatabaseLifecycle } from "./mongo/lifecycle";
 import { mongoResearchExecutionRepository } from "./mongo/research-execution/researchExecutionModelRepo";
 import { mongoResearchMessageRepository } from "./mongo/research-message/researchMessageModelRepo";
 import { mongoResearchPlanVersionRepository } from "./mongo/research-plan/researchPlanVersionModelRepo";
 import { mongoResearchSessionRepository } from "./mongo/research-session/researchSessionModelRepo";
+import { runMongoTransaction } from "./mongo/transaction";
 import { mongoUserRepository } from "./mongo/user/userModelRepo";
 
-// Bind active database adapters to domain repository interfaces at one boundary.
+// Bind active database adapters, transactions, and lifecycle at one boundary.
+export const databaseLifecycle: DatabaseLifecycle = mongoDatabaseLifecycle;
+
+export const connectDatabase = (): Promise<void> =>
+  databaseLifecycle.connect();
+
+export const disconnectDatabase = (): Promise<void> =>
+  databaseLifecycle.disconnect();
+
+export const runInTransaction: TransactionRunner = runMongoTransaction;
+
 export const userRepo: UserRepository = mongoUserRepository;
 
 export const researchSessionRepo: IResearchSessionRepository =

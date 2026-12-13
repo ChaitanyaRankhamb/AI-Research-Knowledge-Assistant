@@ -3,11 +3,12 @@ import {
   researchExecutionRepo,
   researchMessageRepo,
   researchSessionRepo,
+  runInTransaction,
 } from "../../database";
+import type { TransactionRunner } from "../../entities/common/persistence";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { runInTransaction } from "../../database/mongo/transaction";
 import type { IMessageSource } from "../../entities/research-message/researchMessage";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
 import type { ResearchStateType } from "./research-state";
@@ -72,17 +73,20 @@ export class ResearchQueryResultService {
     "setExecutionStatus"
   >;
   private readonly messages: ResearchQueryResultMessageRepo;
+  private readonly runTransaction: TransactionRunner;
 
   constructor(
     deps: {
       sessions?: Pick<IResearchSessionRepository, "updateSession">;
       executions?: Pick<IResearchExecutionRepository, "setExecutionStatus">;
       messages?: ResearchQueryResultMessageRepo;
+      runTransaction?: TransactionRunner;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
     this.messages = deps.messages ?? researchMessageRepo;
+    this.runTransaction = deps.runTransaction ?? runInTransaction;
   }
 
   public async persistAssistantResponse(
@@ -95,7 +99,7 @@ export class ResearchQueryResultService {
     const sessionId = session.getId().toString();
 
     // Keep message creation and execution completion atomic.
-    await runInTransaction(async (dbSession) => {
+    await this.runTransaction(async (dbSession) => {
       // Check whether a response already exists to prevent duplicate messages.
       const existingAnswer =
         await this.messages.findAssistantResponseByExecutionId(

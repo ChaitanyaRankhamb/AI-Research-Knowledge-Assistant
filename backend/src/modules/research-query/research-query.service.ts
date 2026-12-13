@@ -5,15 +5,18 @@ import type {
   ResearchPlanStep,
 } from "./research-state";
 import type { ResearchDocumentFile } from "./langchain/document-loader";
-import { runInTransaction } from "../../database/mongo/transaction";
 import {
   idempotencyRecordRepo,
   researchExecutionRepo,
   researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
+  runInTransaction,
 } from "../../database";
-import type { TransactionSession } from "../../entities/common/persistence";
+import type {
+  TransactionRunner,
+  TransactionSession,
+} from "../../entities/common/persistence";
 import {
   DuplicateIdempotencyRecordError,
   type IdempotencyOperationType,
@@ -121,9 +124,7 @@ export class ResearchQueryService {
   private readonly plans: Pick<IResearchPlanVersionRepository, "findById">;
   private readonly executions: ResearchQueryExecutionPort;
   private readonly idempotencyRecords: ResearchQueryIdempotencyPort;
-  private readonly runTransaction: <T>(
-    work: (session: TransactionSession) => Promise<T>,
-  ) => Promise<T>;
+  private readonly runTransaction: TransactionRunner;
 
   constructor(
     deps: {
@@ -135,9 +136,7 @@ export class ResearchQueryService {
       plans?: Pick<IResearchPlanVersionRepository, "findById">;
       executions?: ResearchQueryExecutionPort;
       idempotencyRecords?: ResearchQueryIdempotencyPort;
-      runTransaction?: <T>(
-        work: (session: TransactionSession) => Promise<T>,
-      ) => Promise<T>;
+      runTransaction?: TransactionRunner;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;

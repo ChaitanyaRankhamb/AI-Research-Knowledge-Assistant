@@ -3,14 +3,17 @@ import {
   researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
+  runInTransaction,
 } from "../../database";
 
-import type { TransactionSession } from "../../entities/common/persistence";
+import type {
+  TransactionRunner,
+  TransactionSession,
+} from "../../entities/common/persistence";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchPlanVersion } from "../../entities/research-plan/researchPlanVersion";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
 import type { ResearchPlanStep } from "./research-state";
@@ -37,6 +40,7 @@ export class ResearchQueryPlanService {
   private readonly plans: ResearchQueryPlanRepo;
   private readonly executions: ResearchQueryExecutionRepo;
   private readonly messages: ResearchQueryPlanMessageRepo;
+  private readonly runTransaction: TransactionRunner;
 
   constructor(
     deps: {
@@ -44,12 +48,14 @@ export class ResearchQueryPlanService {
       plans?: ResearchQueryPlanRepo;
       executions?: ResearchQueryExecutionRepo;
       messages?: ResearchQueryPlanMessageRepo;
+      runTransaction?: TransactionRunner;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
     this.messages = deps.messages ?? researchMessageRepo;
+    this.runTransaction = deps.runTransaction ?? runInTransaction;
   }
 
   public async persistPlanVersion(
@@ -67,7 +73,7 @@ export class ResearchQueryPlanService {
     const sessionId = session.getId().toString();
 
     // Keep all plan, execution, message, and session updates atomic.
-    return await runInTransaction(async (dbSession) => {
+    return await this.runTransaction(async (dbSession) => {
       const previousPendingPlanId = session.getPendingPlanVersionId();
       let previousPendingPlan: ResearchPlanVersion | null = null;
 
@@ -217,7 +223,7 @@ export class ResearchQueryPlanService {
     if (outerDbSession) {
       await approveWork(outerDbSession);
     } else {
-      await runInTransaction(approveWork);
+      await this.runTransaction(approveWork);
     }
   }
 }

@@ -1,8 +1,14 @@
-import { researchMessageRepo, researchSessionRepo } from "../../database";
-import type { TransactionSession } from "../../entities/common/persistence";
+import {
+  researchMessageRepo,
+  researchSessionRepo,
+  runInTransaction,
+} from "../../database";
+import type {
+  TransactionRunner,
+  TransactionSession,
+} from "../../entities/common/persistence";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { runInTransaction } from "../../database/mongo/transaction";
 import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
 import type { ResearchDocumentFile } from "./langchain/document-loader";
@@ -28,15 +34,18 @@ export type ResearchQueryMessageRepo = Pick<
 export class ResearchQuerySessionService {
   private readonly sessions: ResearchQuerySessionRepo;
   private readonly messages: ResearchQueryMessageRepo;
+  private readonly runTransaction: TransactionRunner;
 
   constructor(
     deps: {
       sessions?: ResearchQuerySessionRepo;
       messages?: ResearchQueryMessageRepo;
+      runTransaction?: TransactionRunner;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
     this.messages = deps.messages ?? researchMessageRepo;
+    this.runTransaction = deps.runTransaction ?? runInTransaction;
   }
 
   public async resolveSession(params: {
@@ -65,7 +74,7 @@ export class ResearchQuerySessionService {
     const withSession = <T>(
       work: (session: TransactionSession) => Promise<T>,
     ): Promise<T> =>
-      outerDbSession ? work(outerDbSession) : runInTransaction(work);
+      outerDbSession ? work(outerDbSession) : this.runTransaction(work);
 
     // Resolve the session ID from the request or existing execution.
     const existingSessionId =

@@ -4,15 +4,15 @@ import {
   researchMessageRepo,
   researchPlanVersionRepo,
   researchSessionRepo,
+  runInTransaction,
 } from "../../database";
-import type { TransactionSession } from "../../entities/common/persistence";
+import type { TransactionRunner } from "../../entities/common/persistence";
 import type { IIdempotencyRecordRepository } from "../../entities/idempotency-records/idempotencyRecordRepo";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { removeSessionNamingJob } from "../../queues/session-naming.queue";
-import { runInTransaction } from "../../database/mongo/transaction";
 import { AppError } from "../../Error/appError";
 
 export interface ResearchSessionServiceDeps {
@@ -33,9 +33,7 @@ export interface ResearchSessionServiceDeps {
     IIdempotencyRecordRepository,
     "deleteBySessionOrExecutions"
   >;
-  runTransaction: <T>(
-    work: (session: TransactionSession) => Promise<T>,
-  ) => Promise<T>;
+  runTransaction: TransactionRunner;
   removeNamingJob: (sessionId: string) => Promise<boolean>;
 }
 

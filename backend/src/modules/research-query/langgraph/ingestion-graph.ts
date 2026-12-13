@@ -2,11 +2,14 @@
 import { Document } from "@langchain/core/documents";
 import { Annotation, END, START, StateGraph, type CompiledStateGraph } from "@langchain/langgraph";
 import { randomUUID } from "node:crypto";
-import { chunkStorageRepo, researchExecutionRepo } from "../../../database";
-import type { TransactionSession } from "../../../entities/common/persistence";
+import {
+  chunkStorageRepo,
+  researchExecutionRepo,
+  runInTransaction,
+} from "../../../database";
+import type { TransactionRunner } from "../../../entities/common/persistence";
 import type { IChunkStorageRepository } from "../../../entities/chunk-storage/chunkStorageRepo";
 import type { IResearchExecutionRepository } from "../../../entities/research-execution/researchExecutionRepo";
-import { runInTransaction } from "../../../database/mongo/transaction";
 import { INGESTION_EXECUTION_STEPS } from "../../../entities/research-execution/researchExecution";
 import {
   documentLoader,
@@ -96,9 +99,7 @@ export interface IngestionGraphDependencies {
   embeddingService: Pick<EmbeddingPort, "embedBatch">;
   vectorStore: Pick<VectorStorePort, "storeRecords"> &
     Partial<Pick<VectorStorePort, "providerName">>;
-  runTransaction: <T>(
-    work: (session: TransactionSession) => Promise<T>,
-  ) => Promise<T>;
+  runTransaction: TransactionRunner;
 }
 
 /**

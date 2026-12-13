@@ -1,5 +1,9 @@
-import mongoose, { ClientSession } from "mongoose";
+import mongoose from "mongoose";
 import type { TransactionOptions } from "mongodb";
+import type {
+  TransactionRunner,
+  TransactionSession,
+} from "../../entities/common/persistence";
 
 const transactionOptions: TransactionOptions = {
   readPreference: "primary",
@@ -8,18 +12,12 @@ const transactionOptions: TransactionOptions = {
 };
 
 /**
- * Executes a callback within a MongoDB multi-document transaction.
- *
- * If the callback succeeds, changes are atomically committed across the replica set.
- * If an error is thrown, all changes are automatically aborted (rolled back).
- * Transient transaction errors (such as write conflicts) are retried by Mongoose.
- *
- * @param work Function containing database operations to execute within the transaction
- * @returns The result returned by the work callback
+ * Executes a callback within a MongoDB multi-document transaction while
+ * keeping Mongoose ClientSession opaque behind TransactionSession.
  */
-export async function runInTransaction<T>(
-  work: (session: ClientSession) => Promise<T>,
-): Promise<T> {
+export const runMongoTransaction: TransactionRunner = async <T>(
+  work: (session: TransactionSession) => Promise<T>,
+): Promise<T> => {
   const session = await mongoose.startSession();
   try {
     let result: T;
@@ -30,4 +28,4 @@ export async function runInTransaction<T>(
   } finally {
     await session.endSession();
   }
-}
+};
