@@ -8,7 +8,7 @@ import userRouter from "./modules/user/user.routes";
 import verifyRouter from "./modules/verify/verify.route";
 import checkUsernameRouter from "./modules/checkUsername/checkUsername.route";
 import redisClient, { redisConnection } from "./config/redis.connection";
-import connectDB from "./config/mongo.connection";
+import { connectDatabase, disconnectDatabase } from "./database";
 import cors from "cors";
 import passport from "./config/passport.config";
 import { errorHandler } from "./middlewares/errorHandling.middleware";
@@ -18,12 +18,11 @@ import researchSessionRouter from "./modules/research-session/research-session.r
 import researchExecutionRouter from "./modules/research-execution/route";
 import { closeResearchWorkflowQueue } from "./queues/research-workflow.queue";
 import { closeSessionNamingQueue } from "./queues/session-naming.queue";
-import mongoose from "mongoose";
 
 const app = express();
 
 // Establish connections with all required external services before starting the server.
-await connectDB();
+await connectDatabase();
 await redisConnection();
 await initializeMinio();
 
@@ -45,10 +44,10 @@ const corsOptions = {
 app.use(cors(corsOptions));
 
 // Log incoming requests for debugging and request monitoring.
-app.use((req, res, next) => {
-  console.log("REQUEST RECEIVED:", req.method, req.url);
-  next();
-});
+// app.use((req, res, next) => {
+//   console.log("REQUEST RECEIVED:", req.method, req.url);
+//   next();
+// });
 
 // Parse cookies, JSON payloads, and URL-encoded request bodies.
 app.use(cookieParser());
@@ -116,9 +115,9 @@ const shutdown = async () => {
     closeSessionNamingQueue(),
   ]);
 
-  // Close Redis and MongoDB connections.
+  // Close Redis and database connections.
   if (redisClient.isOpen) await redisClient.quit();
-  await mongoose.disconnect();
+  await disconnectDatabase();
 };
 
 // Handle termination signals from the operating system or container.

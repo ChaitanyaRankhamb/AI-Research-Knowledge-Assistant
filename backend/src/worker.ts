@@ -8,9 +8,8 @@ dotenv.config({
 });
 
 import { Worker } from "bullmq";
-import mongoose from "mongoose";
 import { queueConnection } from "./config/bullmq.connection";
-import connectDB from "./config/mongo.connection";
+import { connectDatabase, disconnectDatabase } from "./database";
 import { initializeMinio } from "./config/minio.config";
 import { RESEARCH_WORKFLOW_QUEUE_NAME } from "./queues/research-workflow.queue";
 import type { ResearchWorkflowJobData } from "./queues/research-workflow.queue";
@@ -40,9 +39,9 @@ const shutdownWorkers = async (reason: string, exitCode = 0) => {
   });
 
   try {
-    await mongoose.disconnect();
+    await disconnectDatabase();
   } catch (error: unknown) {
-    console.error("Failed to disconnect from MongoDB:", error);
+    console.error("Failed to disconnect from database:", error);
     exitCode = 1;
   }
 
@@ -66,7 +65,7 @@ process.once("SIGTERM", () => void shutdownWorkers("SIGTERM"));
 
 const startWorkers = async () => {
   try {
-    await connectDB();
+    await connectDatabase();
     console.log("Database connected for Queue Workers");
     if (isShuttingDown) return;
 
