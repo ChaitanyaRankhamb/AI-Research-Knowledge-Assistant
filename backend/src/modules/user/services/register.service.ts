@@ -4,17 +4,25 @@ import { CreateUserData, type UserRepository } from "../../../entities/user/user
 import { AuthProvider } from "../../../entities/user/AuthProvider";
 import { generateVerifyCode } from "../../../utils/generateVerifyCode";
 import { generateVerifyExpiry } from "../../../utils/generateVerifyExpiry";
-import { sendVerificationNotification } from "../../../utils/sendVerificationNotification";
+import {
+  buildVerificationNotificationPayload,
+  notificationProvider,
+  type NotificationPort,
+} from "../../notifications";
 
 export const registerService = async (
   email: string,
   username: string,
   deps: {
-    users: Pick<UserRepository, "findUserByEmail" | "updateUser" | "createUser">;
-  } = { users: userRepo },
+    users?: Pick<UserRepository, "findUserByEmail" | "updateUser" | "createUser">;
+    notifications?: NotificationPort;
+  } = {},
 ) => {
+  const users = deps.users ?? userRepo;
+  const notifications = deps.notifications ?? notificationProvider;
+
   // check existing user
-  const existingUser = await deps.users.findUserByEmail(email);
+  const existingUser = await users.findUserByEmail(email);
 
   console.log("hi, existing user checked successfully");
 
@@ -37,7 +45,7 @@ export const registerService = async (
       existingUser.addProvider(AuthProvider.credentials(email));
 
       // update the user
-      await deps.users.updateUser(existingUser);
+      await users.updateUser(existingUser);
     }
   } else {
     // create new user from scratch with credentials data
@@ -60,14 +68,16 @@ export const registerService = async (
       providers: [authProvider],
     };
 
-    const user = await deps.users.createUser(userData);
+    const user = await users.createUser(userData);
 
     if (!user) {
       throw new AppError("Error in user creation. Please try again!", 500);
     }
 
     if (!user.isEmailVerified()) {
-      await sendVerificationNotification(user, verifyCode);
+      await notifications.sendVerificationCode(
+        buildVerificationNotificationPayload(user, verifyCode),
+      );
     }
   }
 };
