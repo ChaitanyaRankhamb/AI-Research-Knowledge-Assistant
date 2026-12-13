@@ -1,12 +1,18 @@
-import { userRepository } from "../../database/mongo/user/userModelRepo";
+import { userRepo } from "../../database";
+import type { UserRepository } from "../../entities/user/userRepo";
 import { AppError } from "../../Error/appError";
 import { generateVerifyExpiry } from "../../utils/generateVerifyExpiry";
 import { generateVerifyCode } from "../../utils/generateVerifyCode";
 import { sendVerificationNotification } from "../../utils/sendVerificationNotification";
 
-export const resendService = async (email: string) => {
+export const resendService = async (
+  email: string,
+  deps: {
+    users: Pick<UserRepository, "findUserByEmail" | "updateUser">;
+  } = { users: userRepo },
+) => {
   // 1. Find user by email
-  const user = await userRepository.findUserByEmail(email);
+  const user = await deps.users.findUserByEmail(email);
 
   if (!user) {
     throw new AppError("User not found", 404);
@@ -28,7 +34,7 @@ export const resendService = async (email: string) => {
   user.setVerification(verifyCode, verifyExpiry);
 
   // 5. Update the user record in the database
-  await userRepository.updateUser(user);
+  await deps.users.updateUser(user);
 
   // 6. Trigger the configured Novu workflow to send the verification code
   await sendVerificationNotification(user, verifyCode);

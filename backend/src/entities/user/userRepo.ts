@@ -1,4 +1,4 @@
-import { AuthProvider } from "./AuthProvider";
+import { AuthProvider, type ProviderType } from "./AuthProvider";
 import { User } from "./user";
 import { UserId } from "./userId";
 
@@ -20,5 +20,5 @@ export interface UserRepository {
   findUserById(id: string): Promise<User | null>;
   findUserByUsername(username: string): Promise<User | null>;
   findUserByEmail(email: string): Promise<User | null>;
-  findByProvider(type: string, providerId: string): Promise<User | null>;
+  findByProvider(type: ProviderType, providerId: string): Promise<User | null>;
 }

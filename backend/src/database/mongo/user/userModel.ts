@@ -1,7 +1,9 @@
 import mongoose, { Schema, Document, Types } from "mongoose";
 import z from "zod";
 
-export type ProviderType = "google" | "credentials";
+import type { ProviderType } from "../../../entities/user/AuthProvider";
+
+export type { ProviderType };
 
 export interface Provider {
   type: ProviderType;

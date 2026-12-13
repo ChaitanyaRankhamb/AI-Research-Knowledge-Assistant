@@ -1,4 +1,5 @@
-import { userRepository } from "../../database/mongo/user/userModelRepo";
+import { userRepo } from "../../database";
+import type { UserRepository } from "../../entities/user/userRepo";
 import { AppError } from "../../Error/appError";
 
 /**
@@ -6,9 +7,15 @@ import { AppError } from "../../Error/appError";
  * @param email The user's email address
  * @param code The verification code provided by the user
  */
-export const verifyService = async (email: string, code: number) => {
+export const verifyService = async (
+  email: string,
+  code: number,
+  deps: {
+    users: Pick<UserRepository, "findUserByEmail" | "updateUser">;
+  } = { users: userRepo },
+) => {
   // 1. Find user by email
-  const user = await userRepository.findUserByEmail(email);
+  const user = await deps.users.findUserByEmail(email);
 
   if (!user) {
     throw new AppError("User not found", 404);
@@ -41,7 +48,7 @@ export const verifyService = async (email: string, code: number) => {
   user.clearVerificationData();
 
   // 4. Update the user record in the database
-  await userRepository.updateUser(user);
+  await deps.users.updateUser(user);
 
   return {
     message: "Email verified successfully",

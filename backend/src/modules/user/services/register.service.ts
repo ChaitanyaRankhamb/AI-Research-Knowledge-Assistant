@@ -1,14 +1,20 @@
-import { userRepository } from "../../../database/mongo/user/userModelRepo";
+import { userRepo } from "../../../database";
 import { AppError } from "../../../Error/appError";
-import { CreateUserData } from "../../../entities/user/userRepo";
+import { CreateUserData, type UserRepository } from "../../../entities/user/userRepo";
 import { AuthProvider } from "../../../entities/user/AuthProvider";
 import { generateVerifyCode } from "../../../utils/generateVerifyCode";
 import { generateVerifyExpiry } from "../../../utils/generateVerifyExpiry";
 import { sendVerificationNotification } from "../../../utils/sendVerificationNotification";
 
-export const registerService = async (email: string, username: string) => {
+export const registerService = async (
+  email: string,
+  username: string,
+  deps: {
+    users: Pick<UserRepository, "findUserByEmail" | "updateUser" | "createUser">;
+  } = { users: userRepo },
+) => {
   // check existing user
-  const existingUser = await userRepository.findUserByEmail(email);
+  const existingUser = await deps.users.findUserByEmail(email);
 
   console.log("hi, existing user checked successfully");
 
@@ -31,7 +37,7 @@ export const registerService = async (email: string, username: string) => {
       existingUser.addProvider(AuthProvider.credentials(email));
 
       // update the user
-      await userRepository.updateUser(existingUser);
+      await deps.users.updateUser(existingUser);
     }
   } else {
     // create new user from scratch with credentials data
@@ -54,7 +60,7 @@ export const registerService = async (email: string, username: string) => {
       providers: [authProvider],
     };
 
-    const user = await userRepository.createUser(userData);
+    const user = await deps.users.createUser(userData);
 
     if (!user) {
       throw new AppError("Error in user creation. Please try again!", 500);

@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from "express";
 import { verifyAccessToken, type JwtPayload } from "../utils/jwt.utils";
 import redisClient from "../config/redis.connection";
-import { userRepository } from "../database/mongo/user/userModelRepo";
-import { User } from "../entities/user/user";
+import { userRepo } from "../database";
+import type { UserRepository } from "../entities/user/userRepo";
 import {
   ACCESS_TOKEN_COOKIE_NAME,
   REFRESH_TOKEN_COOKIE_NAME,
@@ -20,7 +20,10 @@ declare global {
 
 export type AuthRequest = Request;
 
-const getAuthenticatedUser = async (req: Request) => {
+const getAuthenticatedUser = async (
+  req: Request,
+  users: Pick<UserRepository, "findUserById"> = userRepo,
+) => {
   const accessToken = req.cookies?.[ACCESS_TOKEN_COOKIE_NAME] as
     | string
     | undefined;
@@ -44,50 +47,50 @@ const getAuthenticatedUser = async (req: Request) => {
   ]);
   if (isBlacklisted || storedRefreshToken !== refreshToken) return null;
 
-  const user = await userRepository.findUserById(payload.userId);
+  const user = await users.findUserById(payload.userId);
   if (!user) return null;
 
   return { userId: payload.userId, user };
 };
 
-export const authMiddleware = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> => {
-  try {
-    const authenticated = await getAuthenticatedUser(req);
-    if (!authenticated) {
-      res.status(401).json({ message: "Unauthorized" });
-      return;
-    }
+export const createAuthMiddleware =
+  (users: Pick<UserRepository, "findUserById"> = userRepo) =>
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authenticated = await getAuthenticatedUser(req, users);
+      if (!authenticated) {
+        res.status(401).json({ message: "Unauthorized" });
+        return;
+      }
 
-    req.userId = authenticated.userId;
-    req.user = authenticated.user;
-    next();
-  } catch (error) {
-    next(error);
-  }
-};
+      req.userId = authenticated.userId;
+      req.user = authenticated.user;
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+
+export const authMiddleware = createAuthMiddleware();
 
 /**
  * Optional authentication middleware.
  * Attaches user and userId if valid authentication cookies are provided,
  * but allows the request to continue unhindered if no token is present.
  */
-export const optionalAuthMiddleware = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> => {
-  try {
-    const authenticated = await getAuthenticatedUser(req);
-    if (authenticated) {
-      req.userId = authenticated.userId;
-      req.user = authenticated.user;
+export const createOptionalAuthMiddleware =
+  (users: Pick<UserRepository, "findUserById"> = userRepo) =>
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authenticated = await getAuthenticatedUser(req, users);
+      if (authenticated) {
+        req.userId = authenticated.userId;
+        req.user = authenticated.user;
+      }
+      next();
+    } catch (error) {
+      next(error);
     }
-    next();
-  } catch (error) {
-    next(error);
-  }
-};
+  };
+
+export const optionalAuthMiddleware = createOptionalAuthMiddleware();

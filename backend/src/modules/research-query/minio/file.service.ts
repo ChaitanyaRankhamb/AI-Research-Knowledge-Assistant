@@ -3,7 +3,8 @@ import dotenv from "dotenv";
 import { createHash } from "node:crypto";
 import { minioClient, BUCKET_NAME } from "../../../config/minio.config";
 import { UserId } from "../../../entities/user/userId";
-import { userRepository } from "../../../database/mongo/user/userModelRepo";
+import { userRepo } from "../../../database";
+import type { UserRepository } from "../../../entities/user/userRepo";
 import type { ResearchDocumentFile } from "../langchain/document-loader";
 
 dotenv.config();
@@ -31,6 +32,11 @@ export interface FileServiceResponse {
  */
 export class FileService {
   private readonly client = minioClient;
+  private readonly users: Pick<UserRepository, "findUserById">;
+
+  constructor(users: Pick<UserRepository, "findUserById"> = userRepo) {
+    this.users = users;
+  }
 
   // Load the configured MinIO bucket or fail during initialization.
   private readonly bucketName: string =
@@ -102,8 +108,8 @@ export class FileService {
     document: ResearchDocumentFile,
   ): Promise<FileServiceResponse> {
     try {
-      // Verify that the uploading user exists.
-      const user = await userRepository.findUserById(userId.toString());
+      // Verify that the uploading user exists via the injected UserRepository port.
+      const user = await this.users.findUserById(userId.toString());
 
       if (!user) {
         return {

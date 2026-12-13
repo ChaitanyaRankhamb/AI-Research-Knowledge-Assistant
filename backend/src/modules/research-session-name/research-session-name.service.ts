@@ -3,7 +3,8 @@ import { Types } from "mongoose";
 import { AppError } from "../../Error/appError";
 import { llmProvider, type LlmPort } from "../research-query/llm";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
-import { userRepository } from "../../database/mongo/user/userModelRepo";
+import { userRepo } from "../../database";
+import type { UserRepository } from "../../entities/user/userRepo";
 import { researchSessionRepository } from "../../database/mongo/research-session/researchSessionModelRepo";
 import {
   enqueueSessionNaming,
@@ -20,7 +21,7 @@ const IN_FLIGHT_JOB_STATES = new Set([
 ]);
 
 export interface ResearchSessionNameDeps {
-  findUserById: typeof userRepository.findUserById;
+  findUserById: UserRepository["findUserById"];
   findSessionById: typeof researchSessionRepository.findById;
   setGeneratedNameStatus: typeof researchSessionRepository.setGeneratedNameStatus;
   saveGeneratedName: typeof researchSessionRepository.saveGeneratedName;
@@ -36,7 +37,7 @@ export class ResearchSessionNameService {
     this.deps = {
       findUserById:
         deps.findUserById ??
-        userRepository.findUserById.bind(userRepository),
+        userRepo.findUserById.bind(userRepo),
       findSessionById:
         deps.findSessionById ??
         researchSessionRepository.findById.bind(researchSessionRepository),

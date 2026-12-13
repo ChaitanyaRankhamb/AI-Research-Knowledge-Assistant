@@ -1,5 +1,5 @@
-import bcrypt from "bcryptjs";
-import { userRepository } from "../../../database/mongo/user/userModelRepo";
+import { userRepo } from "../../../database";
+import type { UserRepository } from "../../../entities/user/userRepo";
 import { AppError } from "../../../Error/appError";
 import {
   generateAccessToken,
@@ -7,8 +7,11 @@ import {
 } from "../../../utils/jwt.utils";
 import redisClient from "../../../config/redis.connection";
 
-export const loginService = async (email: string) => {
-  const user = await userRepository.findUserByEmail(email);
+export const loginService = async (
+  email: string,
+  deps: { users: Pick<UserRepository, "findUserByEmail"> } = { users: userRepo },
+) => {
+  const user = await deps.users.findUserByEmail(email);
   if (!user) {
     throw new AppError("User not found with this email", 401);
   }
