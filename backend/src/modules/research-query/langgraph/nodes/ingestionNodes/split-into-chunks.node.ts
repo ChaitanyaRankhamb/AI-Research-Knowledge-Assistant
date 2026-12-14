@@ -1,6 +1,8 @@
 
+import { Document } from "@langchain/core/documents";
 import { buildDeterministicChunkId } from "../../../../../entities/chunk-storage/chunkStorage";
 import type { CreateChunkStorageInput } from "../../../../../entities/chunk-storage/chunkStorageRepo";
+import type { ChunkMetadata } from "../../../langchain/text-splitter";
 import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
@@ -80,18 +82,77 @@ export async function splitIntoChunksNode(
   }
 
   // Execute chunk splitting with MongoDB execution tracking.
-  const totalChunks = await runTrackedStep(
+  const splitResult = await runTrackedStep(
     state.ingestionId,
     "splitIntoChunks",
     state.workerId,
     async () => {
-      // Divide extracted documents into smaller chunks.
-      const chunks = await deps.textSplitter.splitDocuments(docsToSplit);
+      const pastedDocuments = docsToSplit.filter(
+        (document) => document.metadata.source === "pasted-content",
+      );
+      const uploadedDocuments = docsToSplit.filter(
+        (document) => document.metadata.source !== "pasted-content",
+      );
+
+      let chunks: Document<ChunkMetadata>[] = [];
+
+      // Uploaded files retain LangChain document metadata and splitting behavior.
+      if (uploadedDocuments.length > 0) {
+        chunks.push(
+          ...(await deps.textSplitter.splitDocuments(uploadedDocuments)),
+        );
+      }
+
+      // Large pasted text uses splitText directly, without an intermediate
+      // uploaded-file loader or object-storage dependency.
+      if (pastedDocuments.length > 0 && deps.textSplitter.splitText) {
+        for (const pastedDocument of pastedDocuments) {
+          const pastedChunks = await deps.textSplitter.splitText(
+            pastedDocument.pageContent,
+          );
+
+          chunks.push(
+            ...pastedChunks.map(
+              (pageContent) =>
+                new Document<ChunkMetadata>({
+                  pageContent,
+                  metadata: {
+                    ...pastedDocument.metadata,
+                    chunkIndex: chunks.length + 1,
+                    totalChunks: 0,
+                    characterCount: pageContent.length,
+                  },
+                }),
+            ),
+          );
+        }
+      } else if (pastedDocuments.length > 0) {
+        // Fallback for injected splitters that implement splitDocuments only.
+        chunks.push(
+          ...(await deps.textSplitter.splitDocuments(pastedDocuments)),
+        );
+      }
 
       // Ensure that the text splitter generated at least one chunk.
       if (chunks.length === 0) {
         throw new Error("Text splitter produced 0 chunks.");
       }
+
+      chunks = chunks.map(
+        (chunk, index) =>
+          new Document<ChunkMetadata>({
+            pageContent: chunk.pageContent,
+            metadata: {
+              ...chunk.metadata,
+              chunkIndex: index + 1,
+              totalChunks: chunks.length,
+              characterCount: chunk.pageContent.length,
+            },
+          }),
+      );
+      const totalPastedChunks = chunks.filter(
+        (chunk) => chunk.metadata.source === "pasted-content",
+      ).length;
 
       // Convert generated chunks into MongoDB ChunkStorage records.
       const chunkInputs: CreateChunkStorageInput[] = chunks.map(
@@ -146,6 +207,7 @@ export async function splitIntoChunksNode(
             {
               result: JSON.stringify({
                 totalChunks: count,
+                totalPastedChunks,
                 documentId: state.documentId,
                 documentVersion: state.documentVersion,
               }),
@@ -162,8 +224,8 @@ export async function splitIntoChunksNode(
 
       // Return the number of successfully persisted chunks and execution metadata.
       return {
-        output: insertedCount,
-        result: { totalChunks: insertedCount },
+        output: { insertedCount, totalPastedChunks },
+        result: { totalChunks: insertedCount, totalPastedChunks },
         outputSnippet: `Atomically persisted ${insertedCount} chunks into ChunkStorage.`,
       };
     },
@@ -175,6 +237,7 @@ export async function splitIntoChunksNode(
   // Pass the chunk count to the next node and release extracted documents from state.
   return {
     extractedDocuments: undefined,
-    totalChunks,
+    totalChunks: splitResult.insertedCount,
+    totalPastedChunks: splitResult.totalPastedChunks,
   };
 }

@@ -99,7 +99,8 @@ export interface IngestionGraphDependencies {
   fileService: Pick<DocumentFileStoragePort, "getDocumentBuffer"> &
     Partial<Pick<DocumentFileStoragePort, "providerName">>;
   documentLoader: Pick<DocumentLoader, "loadDocument">;
-  textSplitter: Pick<TextSplitterService, "splitDocuments">;
+  textSplitter: Pick<TextSplitterService, "splitDocuments"> &
+    Partial<Pick<TextSplitterService, "splitText">>;
   embeddingService: Pick<EmbeddingPort, "embedBatch">;
   vectorStore: Pick<VectorStorePort, "storeRecords"> &
     Partial<Pick<VectorStorePort, "providerName">>;

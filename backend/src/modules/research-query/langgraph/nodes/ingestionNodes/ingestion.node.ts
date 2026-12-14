@@ -143,7 +143,7 @@ export async function ingestionNode(
         totalLoadedDocs: ingestionResult.totalLoadedDocs,
         totalChunks: ingestionResult.totalChunks,
         totalPastedChunks: hasLargePastedText
-          ? ingestionResult.totalChunks
+          ? ingestionResult.totalPastedChunks ?? 0
           : 0,
       },
     };
