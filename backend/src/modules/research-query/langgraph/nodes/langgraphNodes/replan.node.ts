@@ -7,7 +7,7 @@ import {
   type GeneratedResearchPlan,
 } from "../../../research-state";
 import { llmProvider, type LlmPort } from "../../../llm";
-import { sanitizePlanTasks } from "./planner.node.js";
+import { sanitizePlanTasks } from "./plan-tasks.utils.js";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
 // Rebuilds the research plan using the user's feedback and existing plan.
