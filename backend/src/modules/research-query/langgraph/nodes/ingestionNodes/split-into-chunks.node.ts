@@ -2,12 +2,12 @@
 import { Document } from "@langchain/core/documents";
 import { buildDeterministicChunkId } from "../../../../../entities/chunk-storage/chunkStorage";
 import type { CreateChunkStorageInput } from "../../../../../entities/chunk-storage/chunkStorageRepo";
-import type { ChunkMetadata } from "../../../langchain/text-splitter";
+import type { ChunkMetadata } from "../../../langchain/text-splitter.port";
 import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
   IngestionGraphStateType,
-} from "../../ingestion-graph";
+} from "../../ingestion-graph.types";
 import { hasSplitCompleted, runTrackedStep } from "./ingestion-node.helpers.js";
 
 // Splits extracted documents into chunks and persists them in MongoDB.

@@ -4,7 +4,7 @@ import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
   IngestionGraphStateType,
-} from "../../ingestion-graph";
+} from "../../ingestion-graph.types";
 import { runTrackedStep } from "./ingestion-node.helpers.js";
 
 // Generates and saves embeddings for chunks that have not been processed yet.

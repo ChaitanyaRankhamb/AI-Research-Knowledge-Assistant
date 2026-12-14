@@ -1,6 +1,6 @@
 import { Annotation, StateSchema } from "@langchain/langgraph";
 import * as z from "zod";
-import type { ResearchDocumentFile } from "./langchain/document-loader";
+import type { ResearchDocumentFile } from "./langchain/document-loader.port";
 
 export const StepStatusSchema = z.enum([
   "pending",

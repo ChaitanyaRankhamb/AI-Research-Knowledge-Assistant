@@ -4,8 +4,8 @@ import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
   IngestionGraphStateType,
-} from "../../ingestion-graph";
-import type { DocumentMetadata } from "../../../langchain/document-loader";
+} from "../../ingestion-graph.types";
+import type { DocumentMetadata } from "../../../langchain/document-loader.port";
 import {
   toResearchExecutionError,
   type IngestionStepId,

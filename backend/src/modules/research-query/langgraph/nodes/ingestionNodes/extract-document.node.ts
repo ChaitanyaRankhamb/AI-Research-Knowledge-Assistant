@@ -3,7 +3,7 @@ import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
   IngestionGraphStateType,
-} from "../../ingestion-graph";
+} from "../../ingestion-graph.types";
 import {
   hasSplitCompleted,
   performExtractionInMemory,

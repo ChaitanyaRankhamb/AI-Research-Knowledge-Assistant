@@ -21,6 +21,7 @@ import {
   type ResearchExecutionEventName,
 } from "../../../entities/research-execution/researchExecution";
 import { AppError } from "../../../Error/appError";
+import type { ResearchWorkflowRunnerPort } from "../research-query.ports";
 
 export type ResearchGraphExecutionRepo = Pick<
   IResearchExecutionRepository,
@@ -36,7 +37,7 @@ export type ResearchGraphExecutionRepo = Pick<
  * Service managing the compilation and execution of the LangGraph Research Workflow.
  * Coordinates Human-in-the-Loop plan approval/revision and DAG concurrent task execution.
  */
-export class ResearchGraphWorkflow {
+export class ResearchGraphWorkflow implements ResearchWorkflowRunnerPort {
   private readonly nodes: ResearchGraphNodes;
   private readonly executions: ResearchGraphExecutionRepo;
   private readonly compiledGraph: CompiledStateGraph<

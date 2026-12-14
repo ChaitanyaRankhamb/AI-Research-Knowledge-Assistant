@@ -8,7 +8,7 @@ import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
   IngestionGraphStateType,
-} from "../../ingestion-graph";
+} from "../../ingestion-graph.types";
 import { runTrackedStep } from "./ingestion-node.helpers.js";
 
 // Keep persisted step ID compatible with existing MongoDB ResearchExecution records.

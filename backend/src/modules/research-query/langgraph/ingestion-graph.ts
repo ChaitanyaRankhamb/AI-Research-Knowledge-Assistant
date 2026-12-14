@@ -1,111 +1,39 @@
-
-import { Document } from "@langchain/core/documents";
-import { Annotation, END, START, StateGraph, type CompiledStateGraph } from "@langchain/langgraph";
+import {
+  END,
+  START,
+  StateGraph,
+  type CompiledStateGraph,
+} from "@langchain/langgraph";
 import { randomUUID } from "node:crypto";
 import {
   chunkStorageRepo,
   researchExecutionRepo,
   runInTransaction,
 } from "../../../database";
-import type { TransactionRunner } from "../../../entities/common/persistence";
-import type { IChunkStorageRepository } from "../../../entities/chunk-storage/chunkStorageRepo";
-import type { IResearchExecutionRepository } from "../../../entities/research-execution/researchExecutionRepo";
 import { INGESTION_EXECUTION_STEPS } from "../../../entities/research-execution/researchExecution";
+import { documentLoader } from "../langchain/document-loader";
+import { embeddingProvider } from "../langchain/embedding";
+import { textSplitterService } from "../langchain/text-splitter";
+import { vectorStoreProvider } from "../langchain/vector-store";
+import { fileService } from "../object-storage";
+import type { IngestionWorkflowRunnerPort } from "../research-query.ports";
 import {
-  documentLoader,
-  type DocumentMetadata,
-  type DocumentLoader,
-  type ResearchDocumentFile,
-} from "../langchain/document-loader";
-import {
-  embeddingProvider,
-  type EmbeddingPort,
-} from "../langchain/embedding";
-import {
-  textSplitterService,
-  type TextSplitterService,
-} from "../langchain/text-splitter";
-import {
-  vectorStoreProvider,
-  type VectorStorePort,
-} from "../langchain/vector-store";
-import {
-  fileService,
-  type DocumentFileStoragePort,
-} from "../object-storage";
+  IngestionGraphState,
+  type IngestionGraphConfig,
+  type IngestionGraphDependencies,
+  type IngestionGraphStateType,
+} from "./ingestion-graph.types";
 import { extractDocumentNode } from "./nodes/ingestionNodes/extract-document.node.js";
 import { splitIntoChunksNode } from "./nodes/ingestionNodes/split-into-chunks.node.js";
 import { processEmbeddingsNode } from "./nodes/ingestionNodes/process-embeddings.node.js";
 import { storeVectorsNode } from "./nodes/ingestionNodes/store-vectors.node.js";
 
-// Defines the data shared between all four ingestion nodes.
-export const IngestionGraphState = Annotation.Root({
-  ingestionId: Annotation<string>(), // Unique ID for this ingestion process.
-  workerId: Annotation<string>(), // Identifies the worker processing this ingestion.
-  documentId: Annotation<string>(), // ID of the original document.
-  documentVersion: Annotation<number>(), // Version of the document being processed.
-  storagePath: Annotation<string | undefined>(), // Object storage path of the uploaded document.
-  fileName: Annotation<string>(), // Original document name.
-  mimeType: Annotation<string>(), // Document format, such as PDF or DOCX.
-  sizeBytes: Annotation<number>(), // Original document size.
-  rawDocument: Annotation<ResearchDocumentFile | null | undefined>(), // Raw uploaded document.
-  pastedText: Annotation<string | undefined>(), // Text directly provided by the user.
-  pastedTextSizeBytes: Annotation<number | undefined>(), // Size of the pasted text.
-  hasLargeDocument: Annotation<boolean>(), // Indicates whether document ingestion is required.
-  hasLargePastedText: Annotation<boolean>(), // Indicates whether pasted-text ingestion is required.
-  extractedDocuments: Annotation<Document<DocumentMetadata>[] | undefined>(), // Extracted LangChain documents.
-  totalLoadedDocs: Annotation<number>(), // Total number of extracted documents.
-  totalChunks: Annotation<number>(), // Total number of generated chunks.
-  totalPastedChunks: Annotation<number>(), // Chunks generated from pasted text.
-  ingestionStatus: Annotation<"pending" | "processing" | "completed" | "failed">(), // Overall ingestion status.
-});
-
-export type IngestionGraphStateType = typeof IngestionGraphState.State;
-
-// Configurable settings for embedding, Qdrant storage, and execution tracking.
-export interface IngestionGraphConfig {
-  embeddingBatchSize?: number; // Number of chunks sent for embedding in one batch.
-  embeddingBatchDelayMs?: number; // Optional delay between embedding batches.
-  qdrantBatchSize?: number; // Number of chunks stored in Qdrant per batch.
-  chunkLeaseMs?: number; // How long a worker can own a chunk before its lease expires.
-  trackExecutionSteps?: boolean; // Whether to track ingestion steps in MongoDB.
-}
-
-// Defines the external services used by the ingestion workflow.
-// Dependencies are injected to make the workflow easier to test and maintain.
-export interface IngestionGraphDependencies {
-  chunkStorageRepo: Pick<
-    IChunkStorageRepository,
-    | "insertAllInTransaction"
-    | "countByIngestionId"
-    | "claimChunksForEmbedding"
-    | "saveEmbeddingsCompleted"
-    | "releaseEmbeddingLeases"
-    | "claimChunksForStorage"
-    | "markStorageCompleted"
-    | "releaseStorageLeases"
-    | "hasActiveLease"
-    | "getStatusSummary"
-  >;
-  executionRepo: Pick<
-    IResearchExecutionRepository,
-    | "ensureSteps"
-    | "getSteps"
-    | "claimStep"
-    | "heartbeatStep"
-    | "completeStep"
-    | "failStep"
-  >;
-  fileService: Pick<DocumentFileStoragePort, "getDocumentBuffer"> &
-    Partial<Pick<DocumentFileStoragePort, "providerName">>;
-  documentLoader: Pick<DocumentLoader, "loadDocument">;
-  textSplitter: Pick<TextSplitterService, "splitDocuments"> &
-    Partial<Pick<TextSplitterService, "splitText">>;
-  embeddingService: Pick<EmbeddingPort, "embedBatch">;
-  vectorStore: Pick<VectorStorePort, "storeRecords"> &
-    Partial<Pick<VectorStorePort, "providerName">>;
-  runTransaction: TransactionRunner;
-}
+export { IngestionGraphState };
+export type {
+  IngestionGraphConfig,
+  IngestionGraphDependencies,
+  IngestionGraphStateType,
+};
 
 /**
  * Four-node crash-resilient ingestion workflow.
@@ -118,7 +46,7 @@ export interface IngestionGraphDependencies {
  * MongoDB ChunkStorage maintains the progress of individual chunks.
  * This allows another worker to resume unfinished work after a crash.
  */
-export class IngestionGraphWorkflow {
+export class IngestionGraphWorkflow implements IngestionWorkflowRunnerPort {
   private readonly deps: IngestionGraphDependencies;
   private readonly config: Required<IngestionGraphConfig>;
   private readonly compiledGraph: CompiledStateGraph<
