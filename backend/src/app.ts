@@ -16,8 +16,7 @@ import { objectStorageProvider } from "./modules/research-query/object-storage";
 import researchSessionNameRouter from "./modules/research-session-name/route";
 import researchSessionRouter from "./modules/research-session/research-session.route";
 import researchExecutionRouter from "./modules/research-execution/route";
-import { closeResearchWorkflowQueue } from "./queues/research-workflow.queue";
-import { closeSessionNamingQueue } from "./queues/session-naming.queue";
+import { closeQueues } from "./queues";
 
 const app = express();
 
@@ -110,10 +109,7 @@ const shutdown = async () => {
   server.close();
 
   // Close background queues before disconnecting their dependencies.
-  await Promise.all([
-    closeResearchWorkflowQueue(),
-    closeSessionNamingQueue(),
-  ]);
+  await closeQueues();
 
   // Close token store and database connections.
   await tokenStoreProvider.disconnect();

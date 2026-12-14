@@ -6,18 +6,11 @@ import { researchSessionRepo, userRepo } from "../../database";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import type { UserRepository } from "../../entities/user/userRepo";
 import {
-  enqueueSessionNaming,
-  getSessionNamingJobState,
-} from "../../queues/session-naming.queue";
+  sessionNamingQueue,
+  type SessionNamingQueuePort,
+} from "../../queues";
 
 const STALE_PROCESSING_MS = 3 * 60 * 1000;
-const IN_FLIGHT_JOB_STATES = new Set([
-  "active",
-  "waiting",
-  "delayed",
-  "prioritized",
-  "waiting-children",
-]);
 
 export interface ResearchSessionNameDeps {
   isValidSessionId: IResearchSessionRepository["isValidId"];
@@ -25,8 +18,7 @@ export interface ResearchSessionNameDeps {
   findSessionById: IResearchSessionRepository["findById"];
   setGeneratedNameStatus: IResearchSessionRepository["setGeneratedNameStatus"];
   saveGeneratedName: IResearchSessionRepository["saveGeneratedName"];
-  enqueueSessionNaming: typeof enqueueSessionNaming;
-  getSessionNamingJobState: typeof getSessionNamingJobState;
+  namingQueue: Pick<SessionNamingQueuePort, "enqueue" | "isJobInFlight">;
   llm: LlmPort;
 }
 
@@ -54,9 +46,7 @@ export class ResearchSessionNameService {
         researchSessionRepo.saveGeneratedName.bind(
           researchSessionRepo,
         ),
-      enqueueSessionNaming: deps.enqueueSessionNaming ?? enqueueSessionNaming,
-      getSessionNamingJobState:
-        deps.getSessionNamingJobState ?? getSessionNamingJobState,
+      namingQueue: deps.namingQueue ?? sessionNamingQueue,
       // Inject LlmPort so session naming works with any LLM adapter.
       llm: deps.llm ?? llmProvider,
     };
@@ -90,15 +80,11 @@ export class ResearchSessionNameService {
       };
     }
 
-    // Only skip re-queueing if BullMQ actually has an active/waiting job and it isn't stale.
+    // Only skip re-queueing if the queue port reports an in-flight job and it isn't stale.
     if (session.getGeneratedNameStatus() === "processing") {
-      const jobState = await this.deps.getSessionNamingJobState(sessionId);
+      const inFlight = await this.deps.namingQueue.isJobInFlight(sessionId);
       const elapsedMs = Date.now() - session.getUpdatedAt().getTime();
-      if (
-        jobState &&
-        IN_FLIGHT_JOB_STATES.has(jobState) &&
-        elapsedMs < STALE_PROCESSING_MS
-      ) {
+      if (inFlight && elapsedMs < STALE_PROCESSING_MS) {
         return { status: "processing" };
       }
     }
@@ -113,10 +99,10 @@ export class ResearchSessionNameService {
     }
 
     try {
-      // Add the session-naming job for background processing by BullMQ.
-      await this.deps.enqueueSessionNaming({ sessionId, userId });
+      // Add the session-naming job for background processing via SessionNamingQueuePort.
+      await this.deps.namingQueue.enqueue({ sessionId, userId });
     } catch (error: unknown) {
-      // Mark the request as failed if the job could not be added to Redis.
+      // Mark the request as failed if the job could not be enqueued.
       await this.deps.setGeneratedNameStatus(
         sessionId,
         "failed",

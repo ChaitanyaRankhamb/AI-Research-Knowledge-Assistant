@@ -3,7 +3,10 @@ import { researchExecutionRepo, researchSessionRepo } from "../../database";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { AppError } from "../../Error/appError";
-import { enqueueResearchWorkflow } from "../../queues/research-workflow.queue";
+import {
+  researchWorkflowQueue,
+  type ResearchWorkflowQueuePort,
+} from "../../queues";
 
 export interface ResearchExecutionServiceDeps {
   executions: Pick<
@@ -11,15 +14,18 @@ export interface ResearchExecutionServiceDeps {
     "findByExecutionId" | "prepareRetry" | "setExecutionStatus"
   >;
   sessions: Pick<IResearchSessionRepository, "findById" | "updateSession">;
+  workflowQueue: Pick<ResearchWorkflowQueuePort, "enqueue">;
 }
 
 export class ResearchExecutionService {
   private readonly executions: ResearchExecutionServiceDeps["executions"];
   private readonly sessions: ResearchExecutionServiceDeps["sessions"];
+  private readonly workflowQueue: ResearchExecutionServiceDeps["workflowQueue"];
 
   constructor(deps: Partial<ResearchExecutionServiceDeps> = {}) {
     this.executions = deps.executions ?? researchExecutionRepo;
     this.sessions = deps.sessions ?? researchSessionRepo;
+    this.workflowQueue = deps.workflowQueue ?? researchWorkflowQueue;
   }
   public async getStatus(userId: string, executionId: string) {
     // Fetch the execution record using its unique execution ID.
@@ -97,7 +103,7 @@ export class ResearchExecutionService {
         execution.input.phase === "execute" ||
         session.getStatus() !== "awaiting_plan_approval"
       ) {
-        await enqueueResearchWorkflow({
+        await this.workflowQueue.enqueue({
           executionId,
           phase: execution.input.phase,
           retryCount: execution.retryCount ?? 0,
@@ -129,8 +135,8 @@ export class ResearchExecutionService {
     await this.sessions.updateSession(session);
 
     try {
-      // Add the retry job to the BullMQ research workflow queue.
-      await enqueueResearchWorkflow({ executionId, phase, retryCount });
+      // Add the retry job to the workflow queue port.
+      await this.workflowQueue.enqueue({ executionId, phase, retryCount });
     } catch (error: unknown) {
       // Mark the execution as failed again if queue submission fails.
       await this.executions.setExecutionStatus(

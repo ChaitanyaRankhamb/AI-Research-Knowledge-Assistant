@@ -7,19 +7,19 @@ dotenv.config({
       : ".env",
 });
 
-import { Worker } from "bullmq";
-import { queueConnection } from "./config/bullmq.connection";
+import {
+  jobWorkerRunner,
+  RESEARCH_WORKFLOW_QUEUE_NAME,
+  SESSION_NAMING_QUEUE_NAME,
+  type JobWorkerRuntime,
+} from "./queues";
 import { connectDatabase, disconnectDatabase } from "./database";
 import { objectStorageProvider } from "./modules/research-query/object-storage";
-import { RESEARCH_WORKFLOW_QUEUE_NAME } from "./queues/research-workflow.queue";
-import type { ResearchWorkflowJobData } from "./queues/research-workflow.queue";
-import { SESSION_NAMING_QUEUE_NAME } from "./queues/session-naming.queue";
-import type { SessionNamingJobData } from "./queues/session-naming.queue";
 import { processResearchWorkflow } from "./workers/research-workflow.worker";
 import { processSessionNaming } from "./workers/session-naming.worker";
 
 let isShuttingDown = false;
-let workers: Worker[] = [];
+let workerRuntime: JobWorkerRuntime | null = null;
 
 const shutdownWorkers = async (reason: string, exitCode = 0) => {
   if (isShuttingDown) return;
@@ -27,16 +27,13 @@ const shutdownWorkers = async (reason: string, exitCode = 0) => {
 
   console.log(`${reason}: shutting down queue workers...`);
 
-  const closeResults = await Promise.allSettled(
-    workers.map((worker) => worker.close()),
-  );
-
-  closeResults.forEach((result) => {
-    if (result.status === "rejected") {
-      console.error("Failed to close a queue worker:", result.reason);
+  if (workerRuntime) {
+    try {
+      await workerRuntime.close();
+    } catch {
       exitCode = 1;
     }
-  });
+  }
 
   try {
     await disconnectDatabase();
@@ -72,64 +69,22 @@ const startWorkers = async () => {
     await objectStorageProvider.initialize();
     if (isShuttingDown) return;
 
-    const researchWorkflowWorker = new Worker<ResearchWorkflowJobData>(
-      RESEARCH_WORKFLOW_QUEUE_NAME,
-      processResearchWorkflow,
+    workerRuntime = await jobWorkerRunner.startWorkers([
       {
-        connection: queueConnection,
+        queueName: RESEARCH_WORKFLOW_QUEUE_NAME,
         concurrency: 2,
+        process: processResearchWorkflow,
       },
-    );
-
-    const sessionNamingWorker = new Worker<SessionNamingJobData>(
-      SESSION_NAMING_QUEUE_NAME,
-      processSessionNaming,
       {
-        connection: queueConnection,
+        queueName: SESSION_NAMING_QUEUE_NAME,
         concurrency: 5,
+        process: processSessionNaming,
       },
-    );
+    ]);
 
-    workers = [researchWorkflowWorker, sessionNamingWorker];
-
-    researchWorkflowWorker.on("completed", (job) => {
-      console.log(`[ResearchWorkflowWorker] Completed job ${job.id}.`);
-    });
-
-    researchWorkflowWorker.on("failed", (job, error) => {
-      console.error(
-        `[ResearchWorkflowWorker] Job ${job?.id ?? "unknown"} failed:`,
-        error,
-      );
-    });
-
-    researchWorkflowWorker.on("error", (error) => {
-      console.error("[ResearchWorkflowWorker] Worker error:", error);
-    });
-
-    sessionNamingWorker.on("completed", (job) => {
-      console.log(`[SessionNamingWorker] Completed job ${job.id}.`);
-    });
-
-    sessionNamingWorker.on("failed", (job, error) => {
-      console.error(
-        `[SessionNamingWorker] Job ${job?.id ?? "unknown"} failed:`,
-        error,
-      );
-    });
-
-    sessionNamingWorker.on("error", (error) => {
-      console.error("[SessionNamingWorker] Worker error:", error);
-    });
-
-    await Promise.all(workers.map((worker) => worker.waitUntilReady()));
-
-    console.log(
-      `[Worker Process] Research Workflow Worker listening on queue: ${researchWorkflowWorker.name}`,
-    );
-    console.log(
-      `[Worker Process] Session Naming Worker listening on queue: ${sessionNamingWorker.name}`,
-    );
+    if (isShuttingDown) {
+      await workerRuntime.close();
+    }
   } catch (error: unknown) {
     console.error("Failed to start worker process:", error);
     await shutdownWorkers("Worker startup failed", 1);

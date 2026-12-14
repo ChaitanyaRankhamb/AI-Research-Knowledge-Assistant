@@ -1,91 +1,90 @@
-
 import { Queue } from "bullmq";
 import { queueConnection } from "../config/bullmq.connection";
+import type {
+  ResearchWorkflowJobData,
+  ResearchWorkflowQueuePort,
+} from "./job-queue.port";
 
-export const RESEARCH_WORKFLOW_QUEUE_NAME =
-  "research-workflow";
+// Unique BullMQ queue identifier.
+export const RESEARCH_WORKFLOW_QUEUE_NAME = "research-workflow";
 
-// Define the supported phases of the research workflow.
-export type ResearchWorkflowPhase =
-  | "plan"
-  | "replan"
-  | "execute";
+// Exposes only the BullMQ Queue methods required by this adapter.
+export type BullMqResearchWorkflowQueueLike = Pick<
+  Queue<ResearchWorkflowJobData>,
+  "add" | "close"
+>;
 
-// Define the data structure stored in each BullMQ job.
-export interface ResearchWorkflowJobData {
-  executionId: string;
-  phase: ResearchWorkflowPhase;
-  retryCount: number;
-}
+/**
+ * BullMQ implementation of ResearchWorkflowQueuePort.
+ * Lazily initializes the Redis-backed queue so tests and DI callers do not connect on import.
+ */
+export class BullMqResearchWorkflowQueueAdapter
+  implements ResearchWorkflowQueuePort
+{
+  public readonly providerName = "BullMQ";
+  private queue: BullMqResearchWorkflowQueueLike | undefined;
+  private readonly injectedQueue: BullMqResearchWorkflowQueueLike | undefined;
 
-// Maintain a single queue instance to avoid creating multiple queues.
-let queue:
-  | Queue<ResearchWorkflowJobData>
-  | undefined;
+  constructor(options: { queue?: BullMqResearchWorkflowQueueLike } = {}) {
+    // Supports injecting a mock or externally managed queue.
+    this.injectedQueue = options.queue;
+    this.queue = options.queue;
+  }
 
-export function getResearchWorkflowQueue() {
-  // Initialize the queue only when it is accessed for the first time.
-  if (!queue) {
-    queue = new Queue<ResearchWorkflowJobData>(
-      RESEARCH_WORKFLOW_QUEUE_NAME,
-      {
-        // Configure the Redis connection used by BullMQ.
-        connection: queueConnection,
-
-        // Define default retry and job-cleanup policies.
-        defaultJobOptions: {
-          // Allow each job up to four processing attempts.
-          attempts: 4,
-
-          // Increase the delay between retries exponentially.
-          backoff: {
-            type: "exponential",
-            delay: 60000,
-          },
-
-          // Remove completed jobs after 24 hours or when the count exceeds 1000.
-          removeOnComplete: {
-            age: 24 * 60 * 60,
-            count: 1000,
-          },
-
-          // Retain failed jobs for up to seven days for debugging.
-          removeOnFail: {
-            age: 7 * 24 * 60 * 60,
-            count: 1000,
+  // Creates the BullMQ queue only when it is first required.
+  private getQueue(): BullMqResearchWorkflowQueueLike {
+    if (!this.queue) {
+      this.queue = new Queue<ResearchWorkflowJobData>(
+        RESEARCH_WORKFLOW_QUEUE_NAME,
+        {
+          connection: queueConnection,
+          defaultJobOptions: {
+            // Retry failed jobs up to four times with exponential backoff.
+            attempts: 4,
+            backoff: {
+              type: "exponential",
+              delay: 60000,
+            },
+            // Retain completed jobs for 24 hours, up to 1000 jobs.
+            removeOnComplete: {
+              age: 24 * 60 * 60,
+              count: 1000,
+            },
+            // Retain failed jobs for 7 days, up to 1000 jobs.
+            removeOnFail: {
+              age: 7 * 24 * 60 * 60,
+              count: 1000,
+            },
           },
         },
-      },
-    );
+      );
+    }
+
+    return this.queue;
   }
 
-  return queue;
-}
-
-export async function enqueueResearchWorkflow(
-  data: ResearchWorkflowJobData,
-): Promise<void> {
-  // Add a research workflow job to the queue.
-  await getResearchWorkflowQueue().add(
-    data.phase,
-    data,
-    {
-      // Generate a unique job ID using execution, phase, and retry count.
-      // This prevents duplicate additions with the same ID while the job is retained.
+  public async enqueue(data: ResearchWorkflowJobData): Promise<void> {
+    // Add the workflow phase as the job name and its data as the payload.
+    await this.getQueue().add(data.phase, data, {
+      // Prevent duplicate job additions while a matching job ID is retained.
       jobId: `research-${data.executionId}-${data.phase}-${data.retryCount}`,
-    },
-  );
-}
+    });
+  }
 
-export async function closeResearchWorkflowQueue(): Promise<void> {
-  // Store the current queue instance before resetting the reference.
-  const currentQueue = queue;
+  public async close(): Promise<void> {
+    // Capture the current queue before resetting its reference.
+    const currentQueue = this.queue;
+    if (!this.injectedQueue) {
+      this.queue = undefined;
+    }
 
-  // Reset the reference so a new queue can be initialized if needed.
-  queue = undefined;
-
-  // Close the queue gracefully and release its resources.
-  if (currentQueue) {
-    await currentQueue.close();
+    // Close the queue only if it was initialized.
+    if (currentQueue) {
+      await currentQueue.close();
+    }
   }
 }
+
+// Default application-wide research workflow queue adapter.
+export const bullMqResearchWorkflowQueueAdapter =
+  new BullMqResearchWorkflowQueueAdapter();

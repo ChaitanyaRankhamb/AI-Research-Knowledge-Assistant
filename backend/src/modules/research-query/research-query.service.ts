@@ -29,9 +29,10 @@ import type { IResearchPlanVersionRepository } from "../../entities/research-pla
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import type { ResearchExecutionInput } from "../../entities/research-execution/researchExecution";
 import {
-  enqueueResearchWorkflow,
+  researchWorkflowQueue,
   type ResearchWorkflowPhase,
-} from "../../queues/research-workflow.queue";
+  type ResearchWorkflowQueuePort,
+} from "../../queues";
 import { AppError } from "../../Error/appError";
 import { researchQueryPlanService } from "./research-query-plan.service";
 import {
@@ -39,7 +40,10 @@ import {
   type ResearchDocumentInput,
 } from "./research-query-document.service";
 import { researchQueryWorkerService } from "./research-query-worker.service";
-import { researchQuerySessionService } from "./research-query-session.service";
+import {
+  researchQuerySessionService,
+  type ResearchQuerySessionService,
+} from "./research-query-session.service";
 import { researchExecutionService } from "../research-execution/research-execution.service";
 
 export interface ProcessResearchQueryOptions {
@@ -125,6 +129,19 @@ export class ResearchQueryService {
   private readonly executions: ResearchQueryExecutionPort;
   private readonly idempotencyRecords: ResearchQueryIdempotencyPort;
   private readonly runTransaction: TransactionRunner;
+  private readonly workflowQueue: Pick<ResearchWorkflowQueuePort, "enqueue">;
+  private readonly sessionService: Pick<
+    ResearchQuerySessionService,
+    "resolveSession"
+  >;
+  private readonly retryExecution: (
+    userId: string,
+    executionId: string,
+  ) => Promise<{
+    executionId: string;
+    requestId: string;
+    status: "pending";
+  }>;
 
   constructor(
     deps: {
@@ -137,6 +154,16 @@ export class ResearchQueryService {
       executions?: ResearchQueryExecutionPort;
       idempotencyRecords?: ResearchQueryIdempotencyPort;
       runTransaction?: TransactionRunner;
+      workflowQueue?: Pick<ResearchWorkflowQueuePort, "enqueue">;
+      sessionService?: Pick<ResearchQuerySessionService, "resolveSession">;
+      retryExecution?: (
+        userId: string,
+        executionId: string,
+      ) => Promise<{
+        executionId: string;
+        requestId: string;
+        status: "pending";
+      }>;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
@@ -145,6 +172,11 @@ export class ResearchQueryService {
     this.executions = deps.executions ?? researchExecutionRepo;
     this.idempotencyRecords = deps.idempotencyRecords ?? idempotencyRecordRepo;
     this.runTransaction = deps.runTransaction ?? runInTransaction;
+    this.workflowQueue = deps.workflowQueue ?? researchWorkflowQueue;
+    this.sessionService = deps.sessionService ?? researchQuerySessionService;
+    this.retryExecution =
+      deps.retryExecution ??
+      ((uid, eid) => researchExecutionService.retry(uid, eid));
   }
 
   public async processResearchQuery(
@@ -331,7 +363,7 @@ export class ResearchQueryService {
 
     try {
       // Enqueue the research workflow after MongoDB transaction commit.
-      await enqueueResearchWorkflow({
+      await this.workflowQueue.enqueue({
         executionId: txResult.executionId,
         phase: txResult.phase,
         retryCount: txResult.retryCount,
@@ -486,7 +518,7 @@ export class ResearchQueryService {
       );
     }
 
-    const session = await researchQuerySessionService.resolveSession({
+    const session = await this.sessionService.resolveSession({
       userId,
       userMessageContent,
       cleanQuery,
@@ -759,7 +791,7 @@ export class ResearchQueryService {
 
     if (execution.status === "failed") {
       try {
-        const retryResult = await researchExecutionService.retry(
+        const retryResult = await this.retryExecution(
           params.userId,
           execution.executionId,
         );
@@ -853,7 +885,7 @@ export class ResearchQueryService {
             cleanPastedText ||
             (document ? `Uploaded document: ${document.originalname}` : undefined);
 
-    const session = await researchQuerySessionService.resolveSession({
+    const session = await this.sessionService.resolveSession({
       userId,
       userMessageContent,
       cleanQuery,

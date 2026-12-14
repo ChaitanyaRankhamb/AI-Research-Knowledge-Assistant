@@ -1,4 +1,8 @@
-import { Job, UnrecoverableError } from "bullmq";
+import {
+  NonRetryableJobError,
+  type JobContext,
+  type ResearchWorkflowJobData,
+} from "../queues";
 import {
   chunkStorageRepo,
   researchExecutionRepo,
@@ -13,7 +17,6 @@ import type { ResearchSession } from "../entities/research-session/researchSessi
 import { DocumentLoader } from "../modules/research-query/langchain/document-loader";
 import { fileService } from "../modules/research-query/object-storage";
 import { researchQueryService } from "../modules/research-query/research-query.service";
-import type { ResearchWorkflowJobData } from "../queues/research-workflow.queue";
 
 
 export interface ResearchWorkflowWorkerDeps {
@@ -28,7 +31,7 @@ export interface ResearchWorkflowWorkerDeps {
 }
 
 export async function processResearchWorkflowJob(
-  job: Job<ResearchWorkflowJobData>,
+  job: JobContext<ResearchWorkflowJobData>,
   depsInput: Partial<ResearchWorkflowWorkerDeps> = {},
 ): Promise<void> {
   const deps: ResearchWorkflowWorkerDeps = {
@@ -43,14 +46,14 @@ export async function processResearchWorkflowJob(
       researchQueryService.processResearchQuery.bind(researchQueryService),
   };
   // Extract execution ID and workflow phase from the queued job.
-  const { executionId, phase } = job.data;
+  const { executionId, phase } = job.payload;
 
   // Fetch the execution record through IResearchExecutionRepository.
   const execution = await deps.executions.findByExecutionId(executionId);
 
   // Stop processing permanently if the execution record does not exist.
   if (!execution) {
-    throw new UnrecoverableError(
+    throw new NonRetryableJobError(
       `Research execution "${executionId}" was not found.`,
     );
   }
@@ -96,7 +99,7 @@ export async function processResearchWorkflowJob(
         typeof storedDocument.objectName !== "string" ||
         !storedDocument.objectName.trim()
       ) {
-        throw new UnrecoverableError(
+        throw new NonRetryableJobError(
           `Research execution "${executionId}" has invalid document metadata: objectName is missing.`,
         );
       }
@@ -175,7 +178,7 @@ export async function processResearchWorkflowJob(
 
     // Determine whether the error can be retried automatically.
     const retryable =
-      !(error instanceof UnrecoverableError) &&
+      !(error instanceof NonRetryableJobError) &&
       (statusCode === undefined ||
         statusCode === 408 ||
         statusCode === 409 ||
@@ -183,8 +186,7 @@ export async function processResearchWorkflowJob(
         statusCode >= 500);
 
     // Check whether the current attempt is the final allowed attempt.
-    const attempts = job.opts.attempts ?? 1;
-    const terminal = !retryable || job.attemptsMade + 1 >= attempts;
+    const terminal = !retryable || job.attemptNumber >= job.maxAttempts;
 
     // Mark the execution as failed permanently or pending for another retry.
     await deps.executions.setExecutionStatus(
@@ -199,19 +201,19 @@ export async function processResearchWorkflowJob(
       await deps.sessions.updateSession(session);
     }
 
-    // Prevent BullMQ from retrying errors that are not recoverable.
+    // Prevent the queue broker from retrying errors that are not recoverable.
     if (!retryable) {
-      if (error instanceof UnrecoverableError) throw error;
-      throw new UnrecoverableError(executionError.message);
+      if (error instanceof NonRetryableJobError) throw error;
+      throw new NonRetryableJobError(executionError.message);
     }
 
-    // Re-throw retryable errors so BullMQ can apply its retry strategy.
+    // Re-throw retryable errors so the queue broker can apply its retry strategy.
     throw error;
   }
 }
 
 export const processResearchWorkflow = (
-  job: Job<ResearchWorkflowJobData>,
+  job: JobContext<ResearchWorkflowJobData>,
 ): Promise<void> => processResearchWorkflowJob(job);
 
 

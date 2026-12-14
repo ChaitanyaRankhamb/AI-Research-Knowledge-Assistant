@@ -12,7 +12,10 @@ import type { IResearchExecutionRepository } from "../../entities/research-execu
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
-import { removeSessionNamingJob } from "../../queues/session-naming.queue";
+import {
+  sessionNamingQueue,
+  type SessionNamingQueuePort,
+} from "../../queues";
 import { AppError } from "../../Error/appError";
 
 export interface ResearchSessionServiceDeps {
@@ -34,7 +37,8 @@ export interface ResearchSessionServiceDeps {
     "deleteBySessionOrExecutions"
   >;
   runTransaction: TransactionRunner;
-  removeNamingJob: (sessionId: string) => Promise<boolean>;
+  namingQueue: Pick<SessionNamingQueuePort, "removeJob">;
+  removeNamingJob?: (sessionId: string) => Promise<boolean>;
 }
 
 export class ResearchSessionService {
@@ -44,7 +48,7 @@ export class ResearchSessionService {
   private readonly executions: ResearchSessionServiceDeps["executions"];
   private readonly idempotencyRecords: ResearchSessionServiceDeps["idempotencyRecords"];
   private readonly runTransaction: ResearchSessionServiceDeps["runTransaction"];
-  private readonly removeNamingJob: ResearchSessionServiceDeps["removeNamingJob"];
+  private readonly removeNamingJob: (sessionId: string) => Promise<boolean>;
 
   constructor(deps: Partial<ResearchSessionServiceDeps> = {}) {
     this.sessions = deps.sessions ?? researchSessionRepo;
@@ -53,7 +57,10 @@ export class ResearchSessionService {
     this.executions = deps.executions ?? researchExecutionRepo;
     this.idempotencyRecords = deps.idempotencyRecords ?? idempotencyRecordRepo;
     this.runTransaction = deps.runTransaction ?? runInTransaction;
-    this.removeNamingJob = deps.removeNamingJob ?? removeSessionNamingJob;
+    const namingQueue = deps.namingQueue ?? sessionNamingQueue;
+    this.removeNamingJob =
+      deps.removeNamingJob ??
+      ((sessionId: string) => namingQueue.removeJob(sessionId));
   }
 
   public async listSessions(
