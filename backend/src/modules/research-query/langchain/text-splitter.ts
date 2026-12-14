@@ -1,24 +1,13 @@
 import { Document } from "@langchain/core/documents";
-import type { DocumentMetadata } from "./document-loader";
+import type { DocumentMetadata } from "./document-loader.port";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import type {
+  ChunkMetadata,
+  TextSplitterConfig,
+  TextSplitterPort,
+} from "./text-splitter.port";
 
-/**
- * Metadata attached to each split chunk, extending the original DocumentMetadata.
- */
-export interface ChunkMetadata extends DocumentMetadata {
-  chunkIndex: number; // 1-based order index of this chunk in the document
-  totalChunks: number; // Total number of chunks produced from the document
-  characterCount: number; // Character count of this chunk
-}
-
-/**
- * Configuration options for the text splitter.
- */
-export interface TextSplitterConfig {
-  chunkSize: number; // Maximum size of each text chunk (in characters)
-  chunkOverlap: number; // Overlapping character count between consecutive chunks
-  separators?: string[]; // Optional custom hierarchy of separators
-}
+export type { ChunkMetadata, TextSplitterConfig, TextSplitterPort };
 
 /**
  * Step 2: Text Splitter / Chunking Service
@@ -26,7 +15,7 @@ export interface TextSplitterConfig {
  * Breaks large documents into smaller, semantically coherent chunks
  * suitable for embedding models and vector retrieval.
  */
-export class TextSplitterService {
+export class TextSplitterService implements TextSplitterPort {
   /**
    * Default chunk size in characters.
    * Suitable for standard LLM context windows and embedding models.

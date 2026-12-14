@@ -1,27 +1,25 @@
 import { Document } from "@langchain/core/documents";
 import { PDFParse } from "pdf-parse";
 import mammoth from "mammoth";
+import {
+  LARGE_DOCUMENT_THRESHOLD_BYTES,
+  type DocumentLoaderPort,
+  type DocumentMetadata,
+  type ResearchDocumentFile,
+} from "./document-loader.port";
 
-export interface DocumentMetadata {
-  source: string; //  it uses source to cite its references for the user.
-  fileName: string; // original file name of the uploaded document
-  fileSize: number; // file size in bytes
-  mimeType: string;
-  page?: number; // help from which page, the citation comes
-  totalPages?: number; // Records the total page count of the original document
-  [key: string]: unknown; // Allows chunking splitters to attach IDs without type conflicts
-}
+export type {
+  DocumentLoaderPort,
+  DocumentMetadata,
+  ResearchDocumentFile,
+};
 
-export type ResearchDocumentFile = Pick<
-  Express.Multer.File,
-  "originalname" | "mimetype" | "size" | "buffer"
->;
-
-export class DocumentLoader {
+export class DocumentLoader implements DocumentLoaderPort {
   /**
-   * Threshold for large documents: 2 MB (in bytes)
+   * Threshold for large documents: 0.5 MB (in bytes)
    */
-  public static readonly LARGE_DOCUMENT_THRESHOLD_BYTES = 0.5 * 1024 * 1024; // 0.5 MB
+  public static readonly LARGE_DOCUMENT_THRESHOLD_BYTES =
+    LARGE_DOCUMENT_THRESHOLD_BYTES;
 
   /**
    * Checks whether the uploaded file qualifies as a large document (> 0.5 MB)
