@@ -1,7 +1,11 @@
 import { Request, Response, NextFunction } from "express";
-import { verifyAccessToken, type JwtPayload } from "../utils/jwt.utils";
 import { userRepo } from "../database";
 import type { UserRepository } from "../entities/user/userRepo";
+import {
+  tokenSignerProvider,
+  type AuthTokenPayload,
+  type TokenSignerPort,
+} from "../modules/token-signer";
 import {
   tokenStoreProvider,
   type TokenStorePort,
@@ -28,10 +32,13 @@ type AuthMiddlewareTokenStore = Pick<
   "isAccessTokenBlacklisted" | "getRefreshToken"
 >;
 
+type AuthMiddlewareTokenSigner = Pick<TokenSignerPort, "verifyAccessToken">;
+
 const getAuthenticatedUser = async (
   req: Request,
   users: Pick<UserRepository, "findUserById"> = userRepo,
   tokenStore: AuthMiddlewareTokenStore = tokenStoreProvider,
+  tokenSigner: AuthMiddlewareTokenSigner = tokenSignerProvider,
 ) => {
   const accessToken = req.cookies?.[ACCESS_TOKEN_COOKIE_NAME] as
     | string
@@ -41,9 +48,9 @@ const getAuthenticatedUser = async (
     | undefined;
   if (!accessToken || !refreshToken) return null;
 
-  let payload: JwtPayload;
+  let payload: AuthTokenPayload;
   try {
-    payload = verifyAccessToken(accessToken);
+    payload = tokenSigner.verifyAccessToken(accessToken);
   } catch {
     return null;
   }
@@ -66,10 +73,16 @@ export const createAuthMiddleware =
   (
     users: Pick<UserRepository, "findUserById"> = userRepo,
     tokenStore: AuthMiddlewareTokenStore = tokenStoreProvider,
+    tokenSigner: AuthMiddlewareTokenSigner = tokenSignerProvider,
   ) =>
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const authenticated = await getAuthenticatedUser(req, users, tokenStore);
+      const authenticated = await getAuthenticatedUser(
+        req,
+        users,
+        tokenStore,
+        tokenSigner,
+      );
       if (!authenticated) {
         res.status(401).json({ message: "Unauthorized" });
         return;
@@ -94,10 +107,16 @@ export const createOptionalAuthMiddleware =
   (
     users: Pick<UserRepository, "findUserById"> = userRepo,
     tokenStore: AuthMiddlewareTokenStore = tokenStoreProvider,
+    tokenSigner: AuthMiddlewareTokenSigner = tokenSignerProvider,
   ) =>
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const authenticated = await getAuthenticatedUser(req, users, tokenStore);
+      const authenticated = await getAuthenticatedUser(
+        req,
+        users,
+        tokenStore,
+        tokenSigner,
+      );
       if (authenticated) {
         req.userId = authenticated.userId;
         req.user = authenticated.user;

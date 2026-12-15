@@ -1,5 +1,3 @@
-import { documentLoader } from "../langchain/document-loader";
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleSmallDocument: ResearchConditionHandler = async ({
@@ -11,6 +9,9 @@ const handleSmallDocument: ResearchConditionHandler = async ({
   researchPlan,
   executionId,
   largeContentThresholdBytes,
+  extractDocumentText,
+  createDocumentId,
+  runResearchGraph,
   formatResponse,
 }) => {
   if (!document || document.size >= largeContentThresholdBytes) return null;
@@ -19,10 +20,10 @@ const handleSmallDocument: ResearchConditionHandler = async ({
     `Condition 2: Small document (${(document.size / 1024).toFixed(1)} KB) -> Direct text extraction and LangGraph execution (${planApprovalStatus})...`,
   );
 
-  const extractedText = await documentLoader.extractRawText(document);
-  const docId = crypto.randomUUID();
+  const extractedText = await extractDocumentText(document);
+  const docId = createDocumentId();
 
-  const graphResult = await researchGraphWorkflow.run({
+  const graphResult = await runResearchGraph({
     query: query || "",
     documentMode: "direct",
     document: {

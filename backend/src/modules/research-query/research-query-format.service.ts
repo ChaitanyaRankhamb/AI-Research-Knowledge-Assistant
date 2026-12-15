@@ -4,7 +4,7 @@ import type {
   ResearchStateType,
 } from "./research-state";
 
-class ResearchQueryFormatService {
+export class ResearchQueryFormatService {
   public formatResponse(
     mode: string,
     query: string | null,

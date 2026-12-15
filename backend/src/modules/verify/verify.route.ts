@@ -1,15 +1,24 @@
-import express from "express";
+import { Router, type RequestHandler } from "express";
 import { verifyController } from "./verify.controller";
 import { resendController } from "./resend.controller";
 
-const router = express.Router();
+export interface VerifyRouterDeps {
+  verify?: RequestHandler;
+  resend?: RequestHandler;
+}
 
-// Route to verify user email with a code
-// Expected body: { email: string, code: number }
-router.post("/", verifyController);
+export function createVerifyRouter(deps: VerifyRouterDeps = {}): Router {
+  const router = Router();
 
-// Route to resend the verification code
-// Expected body or query: { email: string }
-router.post("/resend-verification-code", resendController);
+  // Route to verify user email with a code
+  // Expected body: { email: string, code: number }
+  router.post("/", deps.verify ?? verifyController);
 
-export default router;
+  // Route to resend the verification code
+  // Expected body or query: { email: string }
+  router.post("/resend-verification-code", deps.resend ?? resendController);
+
+  return router;
+}
+
+export default createVerifyRouter();

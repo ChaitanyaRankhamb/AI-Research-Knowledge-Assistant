@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { Request, Response, NextFunction } from "express";
-import { researchSessionNameService } from "./research-session-name.service";
+import {
+  researchSessionNameService,
+  type ResearchSessionNameService,
+} from "./research-session-name.service";
 import { failureResponse, successResponse } from "../../utils/api-response";
 
 // Validate the session ID received from the frontend.
@@ -8,7 +11,23 @@ const requestSchema = z.object({
   sessionId: z.string().trim().min(1),
 });
 
-class ResearchSessionNameController {
+export type ResearchSessionNameServicePort = Pick<
+  ResearchSessionNameService,
+  "enqueueName"
+>;
+
+export interface ResearchSessionNameControllerDeps {
+  sessionNameService?: ResearchSessionNameServicePort;
+}
+
+export class ResearchSessionNameController {
+  private readonly sessionNameService: ResearchSessionNameServicePort;
+
+  constructor(deps: ResearchSessionNameControllerDeps = {}) {
+    this.sessionNameService =
+      deps.sessionNameService ?? researchSessionNameService;
+  }
+
   public async handleGenerateName(
     req: Request,
     res: Response,
@@ -29,7 +48,7 @@ class ResearchSessionNameController {
 
     try {
       // Enqueue the session-name generation job for background processing.
-      const result = await researchSessionNameService.enqueueName(
+      const result = await this.sessionNameService.enqueueName(
         req.userId,
         parsedRequest.data.sessionId,
       );

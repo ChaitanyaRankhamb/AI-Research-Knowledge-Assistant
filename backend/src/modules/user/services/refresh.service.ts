@@ -2,33 +2,39 @@ import { userRepo } from "../../../database";
 import type { UserRepository } from "../../../entities/user/userRepo";
 import { AppError } from "../../../Error/appError";
 import {
-  generateAccessToken,
-  generateRefreshToken,
-  verifyRefreshToken,
-  type JwtPayload,
-} from "../../../utils/jwt.utils";
+  tokenSignerProvider,
+  type AuthTokenPayload,
+  type TokenSignerPort,
+} from "../../token-signer";
 import {
   REFRESH_TOKEN_TTL_SECONDS,
   tokenStoreProvider,
   type TokenStorePort,
 } from "../../token-store";
 
+export type RefreshTokenSigner = Pick<
+  TokenSignerPort,
+  "verifyRefreshToken" | "generateAccessToken" | "generateRefreshToken"
+>;
+
 /**
- * Handles token refresh logic using the injected UserRepository and TokenStorePort.
+ * Handles token refresh logic using the injected UserRepository, TokenStorePort, and TokenSignerPort.
  */
 export const refreshService = async (
   refreshToken: string,
   deps: {
     users?: Pick<UserRepository, "findUserById">;
     tokenStore?: Pick<TokenStorePort, "getRefreshToken" | "saveRefreshToken">;
+    tokenSigner?: RefreshTokenSigner;
   } = {},
 ) => {
   const users = deps.users ?? userRepo;
   const tokenStore = deps.tokenStore ?? tokenStoreProvider;
+  const tokenSigner = deps.tokenSigner ?? tokenSignerProvider;
 
-  let decoded: JwtPayload;
+  let decoded: AuthTokenPayload;
   try {
-    decoded = verifyRefreshToken(refreshToken);
+    decoded = tokenSigner.verifyRefreshToken(refreshToken);
   } catch {
     throw new AppError("Invalid refresh token", 401);
   }
@@ -39,11 +45,11 @@ export const refreshService = async (
     throw new AppError("Invalid or expired refresh token", 401);
   }
 
-  const accessToken = generateAccessToken({
+  const accessToken = tokenSigner.generateAccessToken({
     userId: user.id.toString(),
     email: user.getEmail(),
   });
-  const newRefreshToken = generateRefreshToken({
+  const newRefreshToken = tokenSigner.generateRefreshToken({
     userId: user.id.toString(),
     email: user.getEmail(),
   });

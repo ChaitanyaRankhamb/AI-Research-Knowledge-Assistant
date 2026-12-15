@@ -1,4 +1,3 @@
-import { Document } from "@langchain/core/documents";
 import { PDFParse } from "pdf-parse";
 import mammoth from "mammoth";
 import {
@@ -6,12 +5,14 @@ import {
   type DocumentLoaderPort,
   type DocumentMetadata,
   type ResearchDocumentFile,
+  type TextDocument,
 } from "./document-loader.port";
 
 export type {
   DocumentLoaderPort,
   DocumentMetadata,
   ResearchDocumentFile,
+  TextDocument,
 };
 
 export class DocumentLoader implements DocumentLoaderPort {
@@ -31,14 +32,14 @@ export class DocumentLoader implements DocumentLoaderPort {
   /**
    * Step 1: Document Loader
    * Loads and extracts text content from an uploaded document buffer into
-   * standard LangChain Document instances with rich metadata.
+   * TextDocument instances with rich metadata.
    *
-   * @param file Express.Multer.File received from the upload middleware
-   * @returns Array of LangChain Document instances
+   * @param file Uploaded document file received from the upload middleware
+   * @returns Array of TextDocument instances
    */
   public async loadDocument(
     file: ResearchDocumentFile,
-  ): Promise<Document<DocumentMetadata>[]> {
+  ): Promise<TextDocument<DocumentMetadata>[]> {
     if (!file || !file.buffer) {
       throw new Error("No document buffer provided for loading.");
     }
@@ -100,7 +101,7 @@ export class DocumentLoader implements DocumentLoaderPort {
    * a single formatted string, preserving page markers for LLM context injection.
    * This bypasses the text-splitter, embeddings, and vector store pipeline.
    *
-   * @param file Express.Multer.File received from the upload middleware
+   * @param file Uploaded document file received from the upload middleware
    * @returns Formatted document text ready for LLM prompt context
    */
   public async extractRawText(file: ResearchDocumentFile): Promise<string> {
@@ -127,7 +128,7 @@ export class DocumentLoader implements DocumentLoaderPort {
   private async loadPdf(
     buffer: Buffer,
     baseMetadata: DocumentMetadata,
-  ): Promise<Document<DocumentMetadata>[]> {
+  ): Promise<TextDocument<DocumentMetadata>[]> {
     // create a new parser instance for each PDF document
     const parser = new PDFParse({ data: new Uint8Array(buffer) });
 
@@ -138,30 +139,27 @@ export class DocumentLoader implements DocumentLoaderPort {
       if (pages.length > 0) {
         return pages
           .filter((page) => page.text && page.text.trim().length > 0)
-          .map(
-            (page) =>
-              new Document<DocumentMetadata>({
-                pageContent: page.text.trim(),
-                metadata: {
-                  ...baseMetadata,
-                  page: page.num,
-                  totalPages: result.total,
-                },
-              }),
-          );
+          .map((page) => ({
+            pageContent: page.text.trim(),
+            metadata: {
+              ...baseMetadata,
+              page: page.num,
+              totalPages: result.total,
+            },
+          }));
       }
 
       // Fallback if pages array is not populated but total text exists
       if (result.text && result.text.trim().length > 0) {
         return [
-          new Document<DocumentMetadata>({
+          {
             pageContent: result.text.trim(),
             metadata: {
               ...baseMetadata,
               page: 1,
               totalPages: 1,
             },
-          }),
+          },
         ];
       }
 
@@ -182,7 +180,7 @@ export class DocumentLoader implements DocumentLoaderPort {
   private async loadWordDocument(
     buffer: Buffer,
     baseMetadata: DocumentMetadata,
-  ): Promise<Document<DocumentMetadata>[]> {
+  ): Promise<TextDocument<DocumentMetadata>[]> {
     const result = await mammoth.extractRawText({ buffer });
     const text = result.value ? result.value.trim() : "";
 
@@ -193,10 +191,10 @@ export class DocumentLoader implements DocumentLoaderPort {
     }
 
     return [
-      new Document<DocumentMetadata>({
+      {
         pageContent: text,
         metadata: baseMetadata,
-      }),
+      },
     ];
   }
 
@@ -206,7 +204,7 @@ export class DocumentLoader implements DocumentLoaderPort {
   private loadPlainText(
     buffer: Buffer,
     baseMetadata: DocumentMetadata,
-  ): Document<DocumentMetadata>[] {
+  ): TextDocument<DocumentMetadata>[] {
     const text = buffer.toString("utf-8").trim();
 
     if (!text) {
@@ -214,10 +212,10 @@ export class DocumentLoader implements DocumentLoaderPort {
     }
 
     return [
-      new Document<DocumentMetadata>({
+      {
         pageContent: text,
         metadata: baseMetadata,
-      }),
+      },
     ];
   }
 }

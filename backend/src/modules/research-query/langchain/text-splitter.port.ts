@@ -1,5 +1,4 @@
-import type { Document } from "@langchain/core/documents";
-import type { DocumentMetadata } from "./document-loader.port";
+import type { DocumentMetadata, TextDocument } from "./document-loader.port";
 
 /**
  * Metadata attached to each split chunk, extending the original DocumentMetadata.
@@ -24,9 +23,9 @@ export interface TextSplitterConfig {
  */
 export interface TextSplitterPort {
   splitDocuments(
-    documents: Document<DocumentMetadata>[],
+    documents: TextDocument<DocumentMetadata>[],
     config?: Partial<TextSplitterConfig>,
-  ): Promise<Document<ChunkMetadata>[]>;
+  ): Promise<TextDocument<ChunkMetadata>[]>;
   splitText?(
     text: string,
     config?: Partial<TextSplitterConfig>,

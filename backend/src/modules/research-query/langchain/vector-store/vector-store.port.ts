@@ -1,5 +1,5 @@
-import type { Document } from "@langchain/core/documents";
-import type { ChunkMetadata } from "../text-splitter";
+import type { TextDocument } from "../document-loader.port";
+import type { ChunkMetadata } from "../text-splitter.port";
 import type {
   VectorDocumentRecord,
   VectorSearchFilter,
@@ -29,14 +29,14 @@ export interface VectorStorePort {
     query: string,
     topK: number,
     filter?: VectorSearchFilter,
-  ): Promise<Document<ChunkMetadata>[]>;
+  ): Promise<TextDocument<ChunkMetadata>[]>;
 
   /** Runs similarity search directly with a pre-computed query vector. */
   searchSimilarByVector(
     queryVector: number[],
     topK: number,
     filter?: VectorSearchFilter,
-  ): Promise<Document<ChunkMetadata>[]>;
+  ): Promise<TextDocument<ChunkMetadata>[]>;
 
   /** Removes all indexed vectors belonging to a parent document. */
   deleteByDocumentId(documentId: string): Promise<boolean>;

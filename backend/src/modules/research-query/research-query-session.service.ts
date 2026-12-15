@@ -11,7 +11,7 @@ import type { IResearchMessageRepository } from "../../entities/research-message
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
 import type { ResearchSession } from "../../entities/research-session/researchSession";
-import type { ResearchDocumentFile } from "./langchain/document-loader";
+import type { ResearchDocumentFile } from "./research-query.ports";
 import { AppError } from "../../Error/appError";
 
 export interface ResolveResearchSessionOptions {

@@ -1,4 +1,10 @@
 
+import dotenv from "dotenv";
+
+dotenv.config({
+  path: process.env.NODE_ENV === "production" ? ".env.production" : ".env",
+});
+
 import express, { Request, Response, NextFunction } from "express";
 import cookieParser from "cookie-parser";
 import researchQueryRouter from "./modules/research-query/route";
@@ -10,7 +16,7 @@ import checkUsernameRouter from "./modules/checkUsername/checkUsername.route";
 import { tokenStoreProvider } from "./modules/token-store";
 import { connectDatabase, disconnectDatabase } from "./database";
 import cors from "cors";
-import passport from "./config/passport.config";
+import { initializePassport } from "./config/passport.config";
 import { errorHandler } from "./middlewares/errorHandling.middleware";
 import { objectStorageProvider } from "./modules/research-query/object-storage";
 import researchSessionNameRouter from "./modules/research-session-name/route";
@@ -54,7 +60,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
 // Initialize Passport for authentication strategies.
-app.use(passport.initialize());
+app.use(initializePassport());
 
 // Health-check endpoint to verify that the backend server is running.
 app.get("/", (req, res) => {

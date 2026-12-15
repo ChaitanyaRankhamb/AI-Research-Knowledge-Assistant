@@ -1,8 +1,13 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { BaseMessage, HumanMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  HumanMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
 import dotenv from "dotenv";
 import type { z } from "zod";
-import type { LlmConfig, LlmInput, LlmPort } from "./llm.port";
+import type { LlmConfig, LlmInput, LlmMessage, LlmPort } from "./llm.port";
 
 dotenv.config();
 
@@ -46,8 +51,24 @@ export class GeminiLlmAdapter implements LlmPort {
     });
   }
 
+  private toLangChainMessage(message: LlmMessage): BaseMessage {
+    switch (message.role) {
+      case "system":
+        return new SystemMessage(message.content);
+      case "assistant":
+        return new AIMessage(message.content);
+      case "user":
+      default:
+        return new HumanMessage(message.content);
+    }
+  }
+
   private toMessages(input: LlmInput): BaseMessage[] {
-    return typeof input === "string" ? [new HumanMessage(input)] : input;
+    if (typeof input === "string") {
+      return [new HumanMessage(input)];
+    }
+
+    return input.map((message) => this.toLangChainMessage(message));
   }
 
   private isRecoverableError(error: unknown): boolean {

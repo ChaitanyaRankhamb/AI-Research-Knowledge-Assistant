@@ -1,7 +1,10 @@
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { failureResponse, successResponse } from "../../utils/api-response";
-import { researchSessionService } from "./research-session.service";
+import {
+  researchSessionService,
+  type ResearchSessionService,
+} from "./research-session.service";
 
 const listQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
@@ -13,7 +16,21 @@ const renameBodySchema = z.object({
   title: z.string().trim().min(1).max(80),
 });
 
-class ResearchSessionController {
+export type ResearchSessionServicePort = Pick<
+  ResearchSessionService,
+  "listSessions" | "getSession" | "renameSession" | "deleteSession"
+>;
+
+export interface ResearchSessionControllerDeps {
+  sessionService?: ResearchSessionServicePort;
+}
+
+export class ResearchSessionController {
+  private readonly sessionService: ResearchSessionServicePort;
+
+  constructor(deps: ResearchSessionControllerDeps = {}) {
+    this.sessionService = deps.sessionService ?? researchSessionService;
+  }
   public async list(
     req: Request,
     res: Response,
@@ -31,7 +48,7 @@ class ResearchSessionController {
     }
 
     try {
-      const result = await researchSessionService.listSessions(
+      const result = await this.sessionService.listSessions(
         req.userId,
         parsedQuery.data,
       );
@@ -52,7 +69,7 @@ class ResearchSessionController {
     }
 
     try {
-      const result = await researchSessionService.getSession(
+      const result = await this.sessionService.getSession(
         req.userId,
         req.params.sessionId.toString(),
       );
@@ -79,7 +96,7 @@ class ResearchSessionController {
     }
 
     try {
-      const result = await researchSessionService.renameSession(
+      const result = await this.sessionService.renameSession(
         req.userId,
         req.params.sessionId.toString(),
         parsedBody.data.title,
@@ -101,7 +118,7 @@ class ResearchSessionController {
     }
 
     try {
-      await researchSessionService.deleteSession(
+      await this.sessionService.deleteSession(
         req.userId,
         req.params.sessionId.toString(),
       );

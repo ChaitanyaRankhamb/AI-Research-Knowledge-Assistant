@@ -1,6 +1,14 @@
 
-import { DocumentLoader } from "./langchain/document-loader";
-import type { ResearchDocumentFile } from "./langchain/document-loader";
+import { randomUUID } from "node:crypto";
+import { documentLoader } from "./langchain/document-loader";
+import { buildDeterministicPointId } from "./langchain/vector-store";
+import { researchGraphWorkflow } from "./langgraph/research-graph";
+import {
+  LARGE_DOCUMENT_THRESHOLD_BYTES,
+  type DocumentLoaderPort,
+  type ResearchDocumentFile,
+  type ResearchWorkflowRunnerPort,
+} from "./research-query.ports";
 import type {
   ChatMessage,
   PlanApprovalStatus,
@@ -21,11 +29,18 @@ import type { IResearchExecutionRepository } from "../../entities/research-execu
 import type { ResearchSession } from "../../entities/research-session/researchSession";
 import type { ResearchExecution } from "../../entities/research-execution/researchExecution";
 import { AppError } from "../../Error/appError";
-import { researchQueryFormatService } from "./research-query-format.service";
-import { researchQueryPlanService } from "./research-query-plan.service";
+import {
+  researchQueryFormatService,
+  type ResearchQueryFormatService,
+} from "./research-query-format.service";
+import {
+  researchQueryPlanService,
+  type ResearchQueryPlanService,
+} from "./research-query-plan.service";
 import {
   buildMessageSources,
   researchQueryResultService,
+  type ResearchQueryResultService,
 } from "./research-query-result.service";
 
 // Register handlers for different query and document input scenarios.
@@ -38,7 +53,7 @@ const researchConditions: ResearchConditionHandler[] = [
   handleDocumentAndPastedText,
 ];
 
-interface ExecuteResearchWorkerOptions {
+export interface ExecuteResearchWorkerOptions {
   userId: string;
   query: string | undefined;
   pastedText: string | undefined;
@@ -61,13 +76,62 @@ export type ResearchQueryWorkerExecutionRepo = Pick<
   | "skipPendingEvent"
 >;
 
+export type ResearchQueryWorkerDocumentLoaderPort = Pick<
+  DocumentLoaderPort,
+  "extractRawText"
+> & {
+  largeContentThresholdBytes?: number;
+};
+
+export interface ResearchQueryWorkerServiceDeps {
+  executions: ResearchQueryWorkerExecutionRepo;
+  conditions: ResearchConditionHandler[];
+  researchGraph: ResearchWorkflowRunnerPort;
+  documentLoader: ResearchQueryWorkerDocumentLoaderPort;
+  createDocumentId: (executionId?: string) => string;
+  formatService: Pick<ResearchQueryFormatService, "formatResponse">;
+  planService: Pick<ResearchQueryPlanService, "persistPlanVersion">;
+  resultService: Pick<ResearchQueryResultService, "persistAssistantResponse">;
+  mapMessageSources: typeof buildMessageSources;
+}
+
+const defaultCreateDocumentId = (executionId?: string): string =>
+  executionId ? buildDeterministicPointId(`doc:${executionId}`) : randomUUID();
+
 export class ResearchQueryWorkerService {
   private readonly executions: ResearchQueryWorkerExecutionRepo;
+  private readonly conditions: ResearchConditionHandler[];
+  private readonly researchGraph: ResearchWorkflowRunnerPort;
+  private readonly documentLoader: ResearchQueryWorkerDocumentLoaderPort;
+  private readonly largeContentThresholdBytes: number;
+  private readonly createDocumentId: (executionId?: string) => string;
+  private readonly formatService: Pick<
+    ResearchQueryFormatService,
+    "formatResponse"
+  >;
+  private readonly planService: Pick<
+    ResearchQueryPlanService,
+    "persistPlanVersion"
+  >;
+  private readonly resultService: Pick<
+    ResearchQueryResultService,
+    "persistAssistantResponse"
+  >;
+  private readonly mapMessageSources: typeof buildMessageSources;
 
-  constructor(
-    deps: { executions?: ResearchQueryWorkerExecutionRepo } = {},
-  ) {
+  constructor(deps: Partial<ResearchQueryWorkerServiceDeps> = {}) {
     this.executions = deps.executions ?? researchExecutionRepo;
+    this.conditions = deps.conditions ?? researchConditions;
+    this.researchGraph = deps.researchGraph ?? researchGraphWorkflow;
+    this.documentLoader = deps.documentLoader ?? documentLoader;
+    this.largeContentThresholdBytes =
+      deps.documentLoader?.largeContentThresholdBytes ??
+      LARGE_DOCUMENT_THRESHOLD_BYTES;
+    this.createDocumentId = deps.createDocumentId ?? defaultCreateDocumentId;
+    this.formatService = deps.formatService ?? researchQueryFormatService;
+    this.planService = deps.planService ?? researchQueryPlanService;
+    this.resultService = deps.resultService ?? researchQueryResultService;
+    this.mapMessageSources = deps.mapMessageSources ?? buildMessageSources;
   }
 
   public async execute(
@@ -109,8 +173,10 @@ export class ResearchQueryWorkerService {
       userPlanEdits,
       researchPlan: executionResearchPlan,
       executionId,
-      largeContentThresholdBytes:
-        DocumentLoader.LARGE_DOCUMENT_THRESHOLD_BYTES,
+      largeContentThresholdBytes: this.largeContentThresholdBytes,
+      runResearchGraph: (initialState) => this.researchGraph.run(initialState),
+      extractDocumentText: (file) => this.documentLoader.extractRawText(file),
+      createDocumentId: this.createDocumentId,
 
       // Centralize response formatting and persistence for every condition.
       formatResponse: async (
@@ -137,8 +203,8 @@ export class ResearchQueryWorkerService {
           await this.executions.skipPendingEvents(executionId);
 
           // Save the assistant response with its verified sources and complete the execution.
-          const sources = buildMessageSources(graphResult);
-          await researchQueryResultService.persistAssistantResponse(
+          const sources = this.mapMessageSources(graphResult);
+          await this.resultService.persistAssistantResponse(
             session,
             userId,
             answer,
@@ -161,7 +227,7 @@ export class ResearchQueryWorkerService {
               query || pastedText || session.getInitialQuery();
 
             planVersionId =
-              await researchQueryPlanService.persistPlanVersion(
+              await this.planService.persistPlanVersion(
                 session,
                 objective,
                 graphResult.researchPlan || [],
@@ -181,7 +247,7 @@ export class ResearchQueryWorkerService {
 
         // Return the formatted response with session and execution identifiers.
         return {
-          ...researchQueryFormatService.formatResponse(
+          ...this.formatService.formatResponse(
             mode,
             responseQuery,
             graphResult,
@@ -198,7 +264,7 @@ export class ResearchQueryWorkerService {
 
     try {
       // Execute condition handlers until one handles the request.
-      for (const condition of researchConditions) {
+      for (const condition of this.conditions) {
         const response = await condition(context);
 
         if (response !== null) {

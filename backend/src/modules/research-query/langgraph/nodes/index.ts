@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { researchExecutionRepo } from "../../../../database";
 import { llmProvider, type LlmPort } from "../../llm";
 import {
+  buildDeterministicPointId,
   vectorStoreProvider,
   type VectorStorePort,
 } from "../../langchain/vector-store";
@@ -8,7 +10,17 @@ import {
   webSearchProvider,
   type WebSearchPort,
 } from "../../search";
+import {
+  LARGE_DOCUMENT_THRESHOLD_BYTES,
+  type IngestionWorkflowFactory,
+  type IngestionWorkflowRunnerPort,
+  type ResearchGraphNodesPort,
+} from "../../research-query.ports";
 import type { ResearchStateType } from "../../research-state";
+import {
+  createIngestionGraphWorkflow,
+  ingestionGraphWorkflow,
+} from "../ingestion-graph.js";
 import { plannerNode } from "./langgraphNodes/planner.node.js";
 import { replanNode } from "./langgraphNodes/replan.node.js";
 import { generateAnswerNode } from "./langgraphNodes/generate-answer.node.js";
@@ -18,12 +30,42 @@ import {
   type ResearchStepExecutionRepo,
 } from "./langgraphNodes/execute-research-step.node.js";
 import { prepareResearchStepNode } from "./langgraphNodes/prepare-research-step.node.js";
-import { ingestionNode } from "./ingestionNodes/ingestion.node.js";
+import {
+  ingestionNode,
+  type IngestionNodeDeps,
+} from "./ingestionNodes/ingestion.node.js";
 import { retrievalNode } from "./langgraphNodes/retrieval.node.js";
 import { routeByDocumentMode } from "./langgraphNodes/route-by-document-mode";
 import { routeAfterResearchStep } from "./langgraphNodes/route-after-research-step";
 
-export class ResearchGraphNodes {
+const defaultCreateDocumentId = (executionId?: string): string =>
+  executionId ? buildDeterministicPointId(`doc:${executionId}`) : randomUUID();
+
+export const createDefaultIngestionNodeDeps = (
+  ingestionWorkflowFactory: IngestionWorkflowFactory = createIngestionGraphWorkflow,
+): IngestionNodeDeps => {
+  let untrackedWorkflow: IngestionWorkflowRunnerPort | undefined;
+
+  return {
+    ingestionWorkflow: ingestionGraphWorkflow,
+    untrackedIngestionWorkflow: {
+      run: (initialState) => {
+        if (!untrackedWorkflow) {
+          untrackedWorkflow = ingestionWorkflowFactory({
+            trackExecutionSteps: false,
+          });
+        }
+        return untrackedWorkflow.run(initialState);
+      },
+    },
+    largeDocumentThresholdBytes: LARGE_DOCUMENT_THRESHOLD_BYTES,
+    createDocumentId: defaultCreateDocumentId,
+  };
+};
+
+export class ResearchGraphNodes implements ResearchGraphNodesPort {
+  private readonly ingestionDeps: IngestionNodeDeps;
+
   constructor(
     // Inject provider-agnostic ports so LangGraph nodes stay decoupled from vendors.
     private readonly llm: LlmPort = llmProvider,
@@ -31,7 +73,22 @@ export class ResearchGraphNodes {
     // Inject the web search port so providers (Tavily, Brave, mocks) are swappable.
     private readonly webSearch: WebSearchPort = webSearchProvider,
     private readonly executionRepo: ResearchStepExecutionRepo = researchExecutionRepo,
-  ) {}
+    ingestionDeps: Partial<IngestionNodeDeps> = {},
+  ) {
+    const defaults = createDefaultIngestionNodeDeps();
+    this.ingestionDeps = {
+      ingestionWorkflow:
+        ingestionDeps.ingestionWorkflow ?? defaults.ingestionWorkflow,
+      untrackedIngestionWorkflow:
+        ingestionDeps.untrackedIngestionWorkflow ??
+        defaults.untrackedIngestionWorkflow,
+      largeDocumentThresholdBytes:
+        ingestionDeps.largeDocumentThresholdBytes ??
+        defaults.largeDocumentThresholdBytes,
+      createDocumentId:
+        ingestionDeps.createDocumentId ?? defaults.createDocumentId,
+    };
+  }
 
   public plannerNode(state: ResearchStateType) {
     return plannerNode(state, this.llm);
@@ -72,7 +129,7 @@ export class ResearchGraphNodes {
   }
 
   public ingestionNode(state: ResearchStateType) {
-    return ingestionNode(state);
+    return ingestionNode(state, this.ingestionDeps);
   }
 
   public retrievalNode(state: ResearchStateType) {
@@ -85,6 +142,8 @@ export class ResearchGraphNodes {
 }
 
 export const researchGraphNodes = new ResearchGraphNodes();
+
+export type { IngestionNodeDeps, ResearchGraphNodesPort };
 
 export {
   plannerNode,

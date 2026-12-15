@@ -1,19 +1,21 @@
 
 import { randomUUID } from "node:crypto";
-import { buildDeterministicPointId } from "../../../langchain/vector-store";
-import {
-  DocumentLoader,
-  type ResearchDocumentFile,
-} from "../../../langchain/document-loader";
+import type {
+  IngestionWorkflowRunnerPort,
+  ResearchDocumentFile,
+} from "../../../research-query.ports";
 import type { ResearchStateType } from "../../../research-state";
-import {
-  IngestionGraphWorkflow,
-  ingestionGraphWorkflow,
-} from "../../ingestion-graph.js";
 import {
   logWorkflowError,
   WorkflowError,
 } from "../../../../../utils/api-error-handler";
+
+export interface IngestionNodeDeps {
+  ingestionWorkflow: IngestionWorkflowRunnerPort;
+  untrackedIngestionWorkflow: IngestionWorkflowRunnerPort;
+  largeDocumentThresholdBytes: number;
+  createDocumentId: (executionId?: string) => string;
+}
 
 /**
  * LangGraph Ingestion Node:
@@ -23,6 +25,7 @@ import {
  */
 export async function ingestionNode(
   state: ResearchStateType,
+  deps: IngestionNodeDeps,
 ): Promise<Partial<ResearchStateType>> {
 
   // Skip ingestion when the current research request does not require document ingestion.
@@ -40,7 +43,7 @@ export async function ingestionNode(
   }
 
   // Get the minimum document size required to trigger ingestion.
-  const threshold = DocumentLoader.LARGE_DOCUMENT_THRESHOLD_BYTES;
+  const threshold = deps.largeDocumentThresholdBytes;
   const rawDoc: ResearchDocumentFile | null | undefined = state.rawDocument;
 
   // Determine document size using available metadata or the uploaded file.
@@ -73,12 +76,9 @@ export async function ingestionNode(
   // Reuse the execution ID for retries; otherwise generate a new ingestion ID.
   const ingestionId = state.executionId || randomUUID();
 
-  // Reuse the existing document ID or generate a deterministic ID for vector storage.
+  // Reuse the existing document ID or delegate ID generation to injected dependencies.
   const documentId =
-    state.document?.documentId ||
-    (state.executionId
-      ? buildDeterministicPointId(`doc:${state.executionId}`)
-      : randomUUID());
+    state.document?.documentId || deps.createDocumentId(state.executionId);
 
   // Resolve document metadata from the existing state or uploaded file.
   const fileName =
@@ -94,11 +94,10 @@ export async function ingestionNode(
       `[LangGraph Node: ingestionNode] Running 4-node IngestionGraphWorkflow for ingestion "${ingestionId}" (documentId: ${documentId})...`,
     );
 
-    // Use the shared workflow when an execution ID exists.
-    // Otherwise, create a workflow without MongoDB execution-step tracking.
+    // Select tracked or untracked workflow runner supplied at the composition boundary.
     const workflow = state.executionId
-      ? ingestionGraphWorkflow
-      : new IngestionGraphWorkflow({}, { trackExecutionSteps: false });
+      ? deps.ingestionWorkflow
+      : deps.untrackedIngestionWorkflow;
 
     // Start the ingestion workflow with document details and processing metadata.
     const ingestionResult = await workflow.run({

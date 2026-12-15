@@ -1,13 +1,13 @@
 
-import { Document } from "@langchain/core/documents";
 import { QdrantClient } from "@qdrant/js-client-rest";
 import dotenv from "dotenv";
+import type { TextDocument } from "../document-loader.port";
 import {
   embeddingProvider,
   type EmbeddedDocumentChunk,
   type EmbeddingPort,
 } from "../embedding";
-import type { ChunkMetadata } from "../text-splitter";
+import type { ChunkMetadata } from "../text-splitter.port";
 import type {
   VectorDocumentRecord,
   VectorSearchFilter,
@@ -234,7 +234,7 @@ export class QdrantVectorStoreAdapter implements VectorStorePort {
     query: string,
     topK: number,
     filter?: VectorSearchFilter,
-  ): Promise<Document<ChunkMetadata>[]> {
+  ): Promise<TextDocument<ChunkMetadata>[]> {
     // Validate the search query before generating its embedding.
     const cleanQuery = query?.trim();
     if (!cleanQuery) {
@@ -255,7 +255,7 @@ export class QdrantVectorStoreAdapter implements VectorStorePort {
     queryVector: number[],
     topK: number,
     filter?: VectorSearchFilter,
-  ): Promise<Document<ChunkMetadata>[]> {
+  ): Promise<TextDocument<ChunkMetadata>[]> {
     // Retrieve raw matching records and their similarity scores.
     const searchResults = await this.searchRawByVector(
       queryVector,
@@ -263,17 +263,17 @@ export class QdrantVectorStoreAdapter implements VectorStorePort {
       filter,
     );
 
-    // Convert search results into LangChain Document objects.
+    // Convert search results into provider-neutral TextDocument objects.
     return searchResults.map((result) => {
       const enrichedMetadata: ChunkMetadata = {
         ...result.record.metadata,
         score: result.score,
       };
 
-      return new Document<ChunkMetadata>({
+      return {
         pageContent: result.record.text,
         metadata: enrichedMetadata,
-      });
+      };
     });
   }
 

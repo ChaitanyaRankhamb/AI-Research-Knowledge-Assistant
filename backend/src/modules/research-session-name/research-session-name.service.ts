@@ -1,4 +1,3 @@
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { AppError } from "../../Error/appError";
 import { llmProvider, type LlmPort } from "../research-query/llm";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
@@ -134,8 +133,8 @@ export class ResearchSessionNameService {
     // Generate a meaningful session name using the injected LLM port.
     const response = await this.deps.llm.generateResponse(
       [
-        new SystemMessage(RESEARCH_SESSION_NAME_SYSTEM_PROMPT),
-        new HumanMessage(session.getInitialQuery()),
+        { role: "system", content: RESEARCH_SESSION_NAME_SYSTEM_PROMPT },
+        { role: "user", content: session.getInitialQuery() },
       ],
       { temperature: 0.2, maxOutputTokens: 64 },
     );

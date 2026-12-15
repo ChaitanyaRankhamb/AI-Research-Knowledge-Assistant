@@ -1,5 +1,3 @@
-import { documentLoader } from "../langchain/document-loader";
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleBothSmall: ResearchConditionHandler = async ({
@@ -13,6 +11,9 @@ const handleBothSmall: ResearchConditionHandler = async ({
   researchPlan,
   executionId,
   largeContentThresholdBytes,
+  extractDocumentText,
+  createDocumentId,
+  runResearchGraph,
   formatResponse,
 }) => {
   if (
@@ -24,10 +25,10 @@ const handleBothSmall: ResearchConditionHandler = async ({
     return null;
   }
 
-  const extractedDocText = await documentLoader.extractRawText(document);
+  const extractedDocText = await extractDocumentText(document);
   const combinedContent = `=== DOCUMENT CONTENT (${document.originalname}) ===\n${extractedDocText}\n\n=== PASTED USER RESEARCH CONTEXT ===\n${pastedText}`;
-  const docId = crypto.randomUUID();
-  const graphResult = await researchGraphWorkflow.run({
+  const docId = createDocumentId();
+  const graphResult = await runResearchGraph({
     query: query || "",
     documentMode: "direct",
     document: {

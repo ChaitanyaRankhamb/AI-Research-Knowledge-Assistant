@@ -1,6 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { buildDeterministicPointId } from "../langchain/vector-store";
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleBothLarge: ResearchConditionHandler = async ({
@@ -15,6 +12,8 @@ const handleBothLarge: ResearchConditionHandler = async ({
   researchPlan,
   executionId,
   largeContentThresholdBytes,
+  createDocumentId,
+  runResearchGraph,
   formatResponse,
 }) => {
   if (
@@ -26,10 +25,8 @@ const handleBothLarge: ResearchConditionHandler = async ({
     return null;
   }
 
-  const initialDocId = executionId
-    ? buildDeterministicPointId(`doc:${executionId}`)
-    : randomUUID();
-  const graphResult = await researchGraphWorkflow.run({
+  const initialDocId = createDocumentId(executionId);
+  const graphResult = await runResearchGraph({
     query: query || "",
     documentMode: "ingest",
     document: {

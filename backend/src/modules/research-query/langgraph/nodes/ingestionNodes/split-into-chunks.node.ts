@@ -1,7 +1,7 @@
 
-import { Document } from "@langchain/core/documents";
 import { buildDeterministicChunkId } from "../../../../../entities/chunk-storage/chunkStorage";
 import type { CreateChunkStorageInput } from "../../../../../entities/chunk-storage/chunkStorageRepo";
+import type { TextDocument } from "../../../langchain/document-loader.port";
 import type { ChunkMetadata } from "../../../langchain/text-splitter.port";
 import type {
   IngestionGraphConfig,
@@ -94,9 +94,9 @@ export async function splitIntoChunksNode(
         (document) => document.metadata.source !== "pasted-content",
       );
 
-      let chunks: Document<ChunkMetadata>[] = [];
+      let chunks: TextDocument<ChunkMetadata>[] = [];
 
-      // Uploaded files retain LangChain document metadata and splitting behavior.
+      // Uploaded files retain document metadata and splitting behavior.
       if (uploadedDocuments.length > 0) {
         chunks.push(
           ...(await deps.textSplitter.splitDocuments(uploadedDocuments)),
@@ -112,18 +112,15 @@ export async function splitIntoChunksNode(
           );
 
           chunks.push(
-            ...pastedChunks.map(
-              (pageContent) =>
-                new Document<ChunkMetadata>({
-                  pageContent,
-                  metadata: {
-                    ...pastedDocument.metadata,
-                    chunkIndex: chunks.length + 1,
-                    totalChunks: 0,
-                    characterCount: pageContent.length,
-                  },
-                }),
-            ),
+            ...pastedChunks.map((pageContent) => ({
+              pageContent,
+              metadata: {
+                ...pastedDocument.metadata,
+                chunkIndex: chunks.length + 1,
+                totalChunks: 0,
+                characterCount: pageContent.length,
+              },
+            })),
           );
         }
       } else if (pastedDocuments.length > 0) {
@@ -138,18 +135,15 @@ export async function splitIntoChunksNode(
         throw new Error("Text splitter produced 0 chunks.");
       }
 
-      chunks = chunks.map(
-        (chunk, index) =>
-          new Document<ChunkMetadata>({
-            pageContent: chunk.pageContent,
-            metadata: {
-              ...chunk.metadata,
-              chunkIndex: index + 1,
-              totalChunks: chunks.length,
-              characterCount: chunk.pageContent.length,
-            },
-          }),
-      );
+      chunks = chunks.map((chunk, index) => ({
+        pageContent: chunk.pageContent,
+        metadata: {
+          ...chunk.metadata,
+          chunkIndex: index + 1,
+          totalChunks: chunks.length,
+          characterCount: chunk.pageContent.length,
+        },
+      }));
       const totalPastedChunks = chunks.filter(
         (chunk) => chunk.metadata.source === "pasted-content",
       ).length;

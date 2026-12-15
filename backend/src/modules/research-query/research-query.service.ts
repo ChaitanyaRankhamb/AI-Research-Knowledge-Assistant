@@ -4,7 +4,7 @@ import type {
   PlanApprovalStatus,
   ResearchPlanStep,
 } from "./research-state";
-import type { ResearchDocumentFile } from "./langchain/document-loader";
+import type { ResearchDocumentFile } from "./research-query.ports";
 import {
   idempotencyRecordRepo,
   researchExecutionRepo,
@@ -39,7 +39,11 @@ import {
   researchQueryDocumentService,
   type ResearchDocumentInput,
 } from "./research-query-document.service";
-import { researchQueryWorkerService } from "./research-query-worker.service";
+import {
+  researchQueryWorkerService,
+  type ExecuteResearchWorkerOptions,
+} from "./research-query-worker.service";
+import type { ResearchSession } from "../../entities/research-session/researchSession";
 import {
   researchQuerySessionService,
   type ResearchQuerySessionService,
@@ -119,6 +123,26 @@ export type ResearchQueryIdempotencyPort = Pick<
   "findByScope" | "createRecord"
 >;
 
+export interface ResearchQueryDocumentServicePort {
+  uploadDocument(
+    userId: string,
+    executionId: string | undefined,
+    document: ResearchDocumentFile,
+  ): Promise<ResearchDocumentInput>;
+}
+
+export interface ResearchQueryPlanServicePort {
+  approvePendingPlan(
+    session: ResearchSession,
+    userId: string,
+    outerDbSession?: TransactionSession,
+  ): Promise<void>;
+}
+
+export interface ResearchQueryWorkerServicePort {
+  execute(options: ExecuteResearchWorkerOptions): Promise<unknown>;
+}
+
 export class ResearchQueryService {
   private readonly sessions: Pick<IResearchSessionRepository, "findById">;
   private readonly messages: Pick<
@@ -142,6 +166,9 @@ export class ResearchQueryService {
     requestId: string;
     status: "pending";
   }>;
+  private readonly documentService: ResearchQueryDocumentServicePort;
+  private readonly planService: ResearchQueryPlanServicePort;
+  private readonly workerService: ResearchQueryWorkerServicePort;
 
   constructor(
     deps: {
@@ -164,6 +191,9 @@ export class ResearchQueryService {
         requestId: string;
         status: "pending";
       }>;
+      documentService?: ResearchQueryDocumentServicePort;
+      planService?: ResearchQueryPlanServicePort;
+      workerService?: ResearchQueryWorkerServicePort;
     } = {},
   ) {
     this.sessions = deps.sessions ?? researchSessionRepo;
@@ -177,6 +207,9 @@ export class ResearchQueryService {
     this.retryExecution =
       deps.retryExecution ??
       ((uid, eid) => researchExecutionService.retry(uid, eid));
+    this.documentService = deps.documentService ?? researchQueryDocumentService;
+    this.planService = deps.planService ?? researchQueryPlanService;
+    this.workerService = deps.workerService ?? researchQueryWorkerService;
   }
 
   public async processResearchQuery(
@@ -435,7 +468,7 @@ export class ResearchQueryService {
       }
     }
 
-    return researchQueryDocumentService.uploadDocument(
+    return this.documentService.uploadDocument(
       userId,
       undefined,
       document,
@@ -630,7 +663,7 @@ export class ResearchQueryService {
       options?.action === "approve_plan" ||
       options?.planApprovalStatus === "approved"
     ) {
-      await researchQueryPlanService.approvePendingPlan(
+      await this.planService.approvePendingPlan(
         session,
         userId,
         dbSession,
@@ -920,7 +953,7 @@ export class ResearchQueryService {
       options.action === "approve_plan" ||
       options.planApprovalStatus === "approved"
     ) {
-      await researchQueryPlanService.approvePendingPlan(session, userId);
+      await this.planService.approvePendingPlan(session, userId);
 
       const activePlanVersionId = session.getActivePlanVersionId();
       if (!activePlanVersionId) {
@@ -967,7 +1000,7 @@ export class ResearchQueryService {
       }
     }
 
-    return researchQueryWorkerService.execute({
+    return this.workerService.execute({
       userId,
       query: cleanQuery,
       pastedText: cleanPastedText,

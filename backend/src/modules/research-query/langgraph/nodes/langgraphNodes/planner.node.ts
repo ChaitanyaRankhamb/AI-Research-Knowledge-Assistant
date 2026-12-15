@@ -1,45 +1,46 @@
 
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   type ResearchPlanStep,
   type ResearchStateType,
   GeneratedResearchPlanSchema,
   type GeneratedResearchPlan,
 } from "../../../research-state";
-import { llmProvider, type LlmPort } from "../../../llm";
+import type { LlmMessage, LlmPort } from "../../../llm/llm.port";
 import { createFallbackPlan, sanitizePlanTasks } from "./plan-tasks.utils.js";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
 // Generates a dependency-aware research plan using the LLM.
 export async function plannerNode(
   state: ResearchStateType,
-  llm: LlmPort = llmProvider,
+  llm: LlmPort,
 ): Promise<Partial<ResearchStateType>> {
   console.log(
     `[LangGraph Node: plannerNode] Creating dependency-aware research tasks for "${state.query || "[Document Analysis]"}"...`,
   );
 
   // Define the LLM's role and instructions for creating the research plan.
-  const systemMessage = new SystemMessage(
-    `You are an ace research planner. Decompose the research topic into 4 or 5 substantive research tasks.
+  const systemMessage: LlmMessage = {
+    role: "system",
+    content: `You are an ace research planner. Decompose the research topic into 4 or 5 substantive research tasks.
 Each task will be investigated by an AI analyst using uploaded document context, pasted text, and live web search before a final synthesis.
 Independent tasks will be executed in parallel concurrently, while dependent tasks will wait for their prerequisite findings.
 If the query involves both an uploaded document and general/external topics (e.g. official language/framework docs or best practices), assign tasks to inspect document specifics and search web documentation in parallel.
 
 Make the tasks substantive, specific, and logically sequenced.
 Do not include tasks about database setup, vector indexing, or generating the final answer.`,
-  );
+  };
 
   // Provide the research question and document information to the LLM.
-  const humanMessage = new HumanMessage(
-    `Research topic / question:
+  const humanMessage: LlmMessage = {
+    role: "user",
+    content: `Research topic / question:
 ${state.query || "Analyze the supplied document."}
 
 Document mode: ${state.documentMode}
 Document: ${state.document?.fileName || "none"}
 
 Create the dependency-aware research plan.`,
-  );
+  };
 
   let structuredPlan: GeneratedResearchPlan | undefined;
   try {

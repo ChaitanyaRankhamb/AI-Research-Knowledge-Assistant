@@ -1,39 +1,71 @@
-import express from "express";
-import passport from "passport";
-import { registerController } from "./controllers/register.controller";
-import { loginController } from "./controllers/login.controller";
-import { refreshController } from "./controllers/refresh.controller";
-import { logoutController } from "./controllers/logout.controller";
-import { googleCallbackController } from "./controllers/google.controller";
-import { getMeController } from "./controllers/me.controller";
+import { Router, type RequestHandler } from "express";
+import {
+  createGoogleOAuthCallbackMiddleware,
+  createGoogleOAuthStartMiddleware,
+} from "../../config/passport.config";
 import { authMiddleware } from "../../middlewares/auth.middleware";
+import { googleCallbackController } from "./controllers/google.controller";
+import { loginController } from "./controllers/login.controller";
+import { logoutController } from "./controllers/logout.controller";
+import { getMeController } from "./controllers/me.controller";
+import { refreshController } from "./controllers/refresh.controller";
+import { registerController } from "./controllers/register.controller";
 
-const router = express.Router();
+export interface UserRouterDeps {
+  authMiddleware?: RequestHandler;
+  googleAuth?: RequestHandler;
+  googleCallbackAuth?: RequestHandler;
+  register?: RequestHandler;
+  login?: RequestHandler;
+  refresh?: RequestHandler;
+  logout?: RequestHandler;
+  googleCallback?: RequestHandler;
+  getMe?: RequestHandler;
+}
 
-// credentials routes
-router.post("/register", registerController);
-router.post("/login", loginController);
-router.post("/refresh", refreshController);
+function createLazyMiddleware(factory: () => RequestHandler): RequestHandler {
+  let cached: RequestHandler | undefined;
+  return (req, res, next) => {
+    if (!cached) {
+      cached = factory();
+    }
+    return cached(req, res, next);
+  };
+}
 
-// OAuth google routes
-// Starts the Google OAuth flow
-router.get(
-  "/google",
-  passport.authenticate("google", { scope: ["profile", "email"] }),
-);
+export function createUserRouter(deps: UserRouterDeps = {}): Router {
+  const router = Router();
+  const auth = deps.authMiddleware ?? authMiddleware;
+  const googleAuth =
+    deps.googleAuth ?? createLazyMiddleware(createGoogleOAuthStartMiddleware);
+  const googleCallbackAuth =
+    deps.googleCallbackAuth ??
+    createLazyMiddleware(createGoogleOAuthCallbackMiddleware);
 
-// Handles the Google OAuth callback
-router.get(
-  "/google/callback",
-  passport.authenticate("google", { session: false }),
-  googleCallbackController,
-);
+  // credentials routes
+  router.post("/register", deps.register ?? registerController);
+  router.post("/login", deps.login ?? loginController);
+  router.post("/refresh", deps.refresh ?? refreshController);
 
-// protected routes
-// Returns current user profile
-router.get("/me", authMiddleware, getMeController);
+  // OAuth google routes
+  // Starts the Google OAuth flow
+  router.get("/google", googleAuth);
 
-// Handles user logout
-router.post("/logout", authMiddleware, logoutController);
+  // Handles the Google OAuth callback
+  router.get(
+    "/google/callback",
+    googleCallbackAuth,
+    deps.googleCallback ?? googleCallbackController,
+  );
 
-export default router;
+  // protected routes
+  // Returns current user profile
+  router.get("/me", auth, deps.getMe ?? getMeController);
+
+  // Handles user logout
+  router.post("/logout", auth, deps.logout ?? logoutController);
+
+  return router;
+}
+
+export default createUserRouter();

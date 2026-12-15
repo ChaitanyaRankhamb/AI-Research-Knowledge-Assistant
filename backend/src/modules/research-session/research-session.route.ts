@@ -1,26 +1,33 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { authMiddleware } from "../../middlewares/auth.middleware";
-import { researchSessionController } from "./research-session.controller";
+import {
+  researchSessionController,
+  type ResearchSessionController,
+} from "./research-session.controller";
 
-const router = Router();
+export interface ResearchSessionRouterDeps {
+  authMiddleware?: RequestHandler;
+  controller?: Pick<
+    ResearchSessionController,
+    "list" | "get" | "rename" | "delete"
+  >;
+}
 
-router.use(authMiddleware);
+export function createResearchSessionRouter(
+  deps: ResearchSessionRouterDeps = {},
+): Router {
+  const router = Router();
+  const auth = deps.authMiddleware ?? authMiddleware;
+  const controller = deps.controller ?? researchSessionController;
 
-router.get("/", researchSessionController.list.bind(researchSessionController));
+  router.use(auth);
 
-router.get(
-  "/:sessionId",
-  researchSessionController.get.bind(researchSessionController),
-);
+  router.get("/", controller.list.bind(controller));
+  router.get("/:sessionId", controller.get.bind(controller));
+  router.patch("/:sessionId", controller.rename.bind(controller));
+  router.delete("/:sessionId", controller.delete.bind(controller));
 
-router.patch(
-  "/:sessionId",
-  researchSessionController.rename.bind(researchSessionController),
-);
+  return router;
+}
 
-router.delete(
-  "/:sessionId",
-  researchSessionController.delete.bind(researchSessionController),
-);
-
-export default router;
+export default createResearchSessionRouter();

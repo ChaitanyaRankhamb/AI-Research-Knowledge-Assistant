@@ -14,7 +14,10 @@ import type { IResearchSessionRepository } from "../entities/research-session/re
 import { toResearchExecutionError } from "../entities/research-execution/researchExecution";
 import { AppError } from "../Error/appError";
 import type { ResearchSession } from "../entities/research-session/researchSession";
-import { DocumentLoader } from "../modules/research-query/langchain/document-loader";
+import {
+  LARGE_DOCUMENT_THRESHOLD_BYTES,
+  type DocumentLoaderPort,
+} from "../modules/research-query/research-query.ports";
 import { fileService } from "../modules/research-query/object-storage";
 import { researchQueryService } from "../modules/research-query/research-query.service";
 
@@ -26,6 +29,8 @@ export interface ResearchWorkflowWorkerDeps {
     "findByExecutionId" | "setExecutionStatus"
   >;
   chunkStorage: Pick<IChunkStorageRepository, "countByIngestionId">;
+  documentLoader?: Pick<DocumentLoaderPort, "isLargeDocument">;
+  largeDocumentThresholdBytes: number;
   getDocumentBuffer: (objectName: string) => Promise<Buffer>;
   processQuery: typeof researchQueryService.processResearchQuery;
 }
@@ -38,6 +43,9 @@ export async function processResearchWorkflowJob(
     sessions: depsInput.sessions ?? researchSessionRepo,
     executions: depsInput.executions ?? researchExecutionRepo,
     chunkStorage: depsInput.chunkStorage ?? chunkStorageRepo,
+    documentLoader: depsInput.documentLoader,
+    largeDocumentThresholdBytes:
+      depsInput.largeDocumentThresholdBytes ?? LARGE_DOCUMENT_THRESHOLD_BYTES,
     getDocumentBuffer:
       depsInput.getDocumentBuffer ??
       ((objectName: string) => fileService.getDocumentBuffer(objectName)),
@@ -104,9 +112,9 @@ export async function processResearchWorkflowJob(
         );
       }
 
-      const isLargeIngestDoc =
-        storedDocument.sizeBytes >=
-        DocumentLoader.LARGE_DOCUMENT_THRESHOLD_BYTES;
+      const isLargeIngestDoc = deps.documentLoader
+        ? deps.documentLoader.isLargeDocument(storedDocument.sizeBytes)
+        : storedDocument.sizeBytes >= deps.largeDocumentThresholdBytes;
       const chunksAlreadySplit =
         isLargeIngestDoc &&
         phase === "execute" &&

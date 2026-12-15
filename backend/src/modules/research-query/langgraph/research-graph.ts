@@ -9,10 +9,11 @@ import {
   ResearchState,
   type ResearchStateType,
 } from "../research-state";
-import {
-  researchGraphNodes,
-  ResearchGraphNodes,
-} from "./nodes";
+import { researchGraphNodes } from "./nodes";
+import type {
+  ResearchGraphNodesPort,
+  ResearchWorkflowRunnerPort,
+} from "../research-query.ports";
 import { logWorkflowError } from "../../../utils/api-error-handler";
 import { researchExecutionRepo } from "../../../database";
 import type { IResearchExecutionRepository } from "../../../entities/research-execution/researchExecutionRepo";
@@ -21,7 +22,6 @@ import {
   type ResearchExecutionEventName,
 } from "../../../entities/research-execution/researchExecution";
 import { AppError } from "../../../Error/appError";
-import type { ResearchWorkflowRunnerPort } from "../research-query.ports";
 
 export type ResearchGraphExecutionRepo = Pick<
   IResearchExecutionRepository,
@@ -38,7 +38,7 @@ export type ResearchGraphExecutionRepo = Pick<
  * Coordinates Human-in-the-Loop plan approval/revision and DAG concurrent task execution.
  */
 export class ResearchGraphWorkflow implements ResearchWorkflowRunnerPort {
-  private readonly nodes: ResearchGraphNodes;
+  private readonly nodes: ResearchGraphNodesPort;
   private readonly executions: ResearchGraphExecutionRepo;
   private readonly compiledGraph: CompiledStateGraph<
     ResearchStateType,
@@ -47,7 +47,7 @@ export class ResearchGraphWorkflow implements ResearchWorkflowRunnerPort {
   >;
 
   constructor(
-    nodes: ResearchGraphNodes = researchGraphNodes,
+    nodes: ResearchGraphNodesPort = researchGraphNodes,
     executions: ResearchGraphExecutionRepo = researchExecutionRepo,
   ) {
     this.nodes = nodes;

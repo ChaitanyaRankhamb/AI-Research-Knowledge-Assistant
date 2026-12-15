@@ -8,7 +8,23 @@ import { failureResponse, successResponse } from "../../utils/api-response";
 import { parseApiError } from "../../utils/api-error-handler";
 import { UserRequestSchema } from "../../validations/research-query.validation";
 
-class ResearchQueryController {
+export interface ResearchQueryControllerDeps {
+  queryService?: Pick<typeof researchQueryService, "processResearchQuery">;
+  computeHash?: typeof computeResearchRequestHash;
+}
+
+export class ResearchQueryController {
+  private readonly queryService: Pick<
+    typeof researchQueryService,
+    "processResearchQuery"
+  >;
+  private readonly computeHash: typeof computeResearchRequestHash;
+
+  constructor(deps: ResearchQueryControllerDeps = {}) {
+    this.queryService = deps.queryService ?? researchQueryService;
+    this.computeHash = deps.computeHash ?? computeResearchRequestHash;
+  }
+
   public async handleResearchQuery(
     req: Request,
     res: Response,
@@ -64,7 +80,7 @@ class ResearchQueryController {
 
     // Read the client-supplied Idempotency-Key header and hash the canonical payload.
     const idempotencyKey = req.header("idempotency-key")?.trim() || undefined;
-    const requestHash = computeResearchRequestHash({
+    const requestHash = this.computeHash({
       action,
       query: query?.trim(),
       pastedText: pastedText?.trim(),
@@ -78,7 +94,7 @@ class ResearchQueryController {
 
     // Send the validated request to the research query service.
     try {
-      const result = await researchQueryService.processResearchQuery(
+      const result = await this.queryService.processResearchQuery(
         userId,
         query?.trim(),
         pastedText?.trim(),

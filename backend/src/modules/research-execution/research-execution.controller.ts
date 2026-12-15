@@ -1,9 +1,27 @@
 
 import type { Request, Response, NextFunction } from "express";
 import { failureResponse, successResponse } from "../../utils/api-response";
-import { researchExecutionService } from "./research-execution.service";
+import {
+  researchExecutionService,
+  type ResearchExecutionService,
+} from "./research-execution.service";
 
-class ResearchExecutionController {
+export type ResearchExecutionServicePort = Pick<
+  ResearchExecutionService,
+  "getStatus" | "retry"
+>;
+
+export interface ResearchExecutionControllerDeps {
+  executionService?: ResearchExecutionServicePort;
+}
+
+export class ResearchExecutionController {
+  private readonly executionService: ResearchExecutionServicePort;
+
+  constructor(deps: ResearchExecutionControllerDeps = {}) {
+    this.executionService = deps.executionService ?? researchExecutionService;
+  }
+
   public async getStatus(
     req: Request,
     res: Response,
@@ -26,7 +44,7 @@ class ResearchExecutionController {
 
     try {
       // Fetch the execution status while ensuring user ownership.
-      const result = await researchExecutionService.getStatus(
+      const result = await this.executionService.getStatus(
         userId,
         executionId,
       );
@@ -60,7 +78,7 @@ class ResearchExecutionController {
 
     try {
       // Request the service to retry the failed research execution.
-      const result = await researchExecutionService.retry(
+      const result = await this.executionService.retry(
         req.userId,
         executionId,
       );

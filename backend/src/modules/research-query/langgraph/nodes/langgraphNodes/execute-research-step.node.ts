@@ -1,10 +1,4 @@
 
-import {
-  AIMessage,
-  HumanMessage,
-  SystemMessage,
-  type BaseMessage,
-} from "@langchain/core/messages";
 import { randomUUID } from "node:crypto";
 import {
   type ResearchPlanStep,
@@ -12,13 +6,9 @@ import {
   type SearchResultItem,
   updatePlanSteps,
 } from "../../../research-state";
-import { llmProvider, type LlmPort } from "../../../llm";
-import {
-  webSearchProvider,
-  type WebSearchPort,
-} from "../../../search";
+import type { LlmMessage, LlmPort } from "../../../llm/llm.port";
+import type { WebSearchPort } from "../../../search/web-search.port";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
-import { researchExecutionRepo } from "../../../../../database";
 import type { IResearchExecutionRepository } from "../../../../../entities/research-execution/researchExecutionRepo";
 import {
   restoreResearchPlanSteps,
@@ -105,24 +95,28 @@ async function executeSingleTask(
       : "";
 
   // Define the LLM's role and instructions for this research task.
-  const systemMessage = new SystemMessage(
-    `You are a careful, rigorous research analyst working through a research plan.
+  const systemMessage: LlmMessage = {
+    role: "system",
+    content: `You are a careful, rigorous research analyst working through a research plan.
 Synthesize and analyze information directly in clear, informative markdown text.
 CRITICAL CONSTRAINT: Do NOT attempt to invoke external tools, function calls, or syntax such as "call:..." or "web_search(...)". Live web search and evidence collection has already been performed for you and is provided below.
 Complete only the specified task using the provided document context, web search evidence, and prerequisite findings.
 For document-based claims, ground findings strictly in supplied document context.
 For external or web-based claims, reference the web source title and URL from the provided web evidence.
 Return concise, substantive findings that can be synthesized into the final answer. Do not write the final user-facing answer yet.`,
-  );
+  };
 
-  // Restore conversation history as LangChain message objects.
-  const historyMessages: BaseMessage[] = (state.conversationHistory || []).map(
-    (turn) =>
-      turn.role === "assistant"
-        ? new AIMessage(turn.content)
-        : turn.role === "system"
-          ? new SystemMessage(turn.content)
-          : new HumanMessage(turn.content),
+  // Restore conversation history as provider-neutral LlmMessage objects.
+  const historyMessages: LlmMessage[] = (state.conversationHistory || []).map(
+    (turn) => ({
+      role:
+        turn.role === "assistant"
+          ? "assistant"
+          : turn.role === "system"
+            ? "system"
+            : "user",
+      content: turn.content,
+    }),
   );
 
   // Get findings from completed tasks that this task depends on.
@@ -141,8 +135,9 @@ Return concise, substantive findings that can be synthesized into the final answ
       : "";
 
   // Combine the research question, task details, and available evidence.
-  const humanMessage = new HumanMessage(
-    `Research question:
+  const humanMessage: LlmMessage = {
+    role: "user",
+    content: `Research question:
 ${state.query || "Analyze the supplied document."}
 
 Current task (${step.id}): ${step.title}
@@ -154,7 +149,7 @@ ${retrievedEvidence}
 ${webEvidence}
 
 Investigate and provide substantive findings for this task in markdown text. Do not output tool or function calls.`,
-  );
+  };
 
   let result: string;
   try {
@@ -181,12 +176,15 @@ Investigate and provide substantive findings for this task in markdown text. Do 
     );
     try {
       result = await llm.generateResponse([
-        new SystemMessage(
-          "You are an expert technical researcher. Provide thorough, detailed research findings directly in plain markdown text. Do not output any tool calls or function calls.",
-        ),
-        new HumanMessage(
-          `Provide substantive research findings for: ${step.title}.\nObjective: ${step.description || step.title}\nContext/Evidence:\n${webEvidence || "Analyze standard framework documentation and best practices."}`,
-        ),
+        {
+          role: "system",
+          content:
+            "You are an expert technical researcher. Provide thorough, detailed research findings directly in plain markdown text. Do not output any tool calls or function calls.",
+        },
+        {
+          role: "user",
+          content: `Provide substantive research findings for: ${step.title}.\nObjective: ${step.description || step.title}\nContext/Evidence:\n${webEvidence || "Analyze standard framework documentation and best practices."}`,
+        },
       ]);
     } catch (fallbackError) {
       console.warn(
@@ -268,9 +266,9 @@ export type ResearchStepExecutionRepo = Pick<
  */
 export async function executeConcurrentResearchStepsNode(
   state: ResearchStateType,
-  llm: LlmPort = llmProvider,
-  webSearch: WebSearchPort = webSearchProvider,
-  executionRepo: ResearchStepExecutionRepo = researchExecutionRepo,
+  llm: LlmPort,
+  webSearch: WebSearchPort,
+  executionRepo: ResearchStepExecutionRepo,
 ): Promise<Partial<ResearchStateType>> {
   const executionId = state.executionId;
 

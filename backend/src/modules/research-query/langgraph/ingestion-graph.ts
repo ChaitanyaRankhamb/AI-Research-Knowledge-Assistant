@@ -16,7 +16,10 @@ import { embeddingProvider } from "../langchain/embedding";
 import { textSplitterService } from "../langchain/text-splitter";
 import { vectorStoreProvider } from "../langchain/vector-store";
 import { fileService } from "../object-storage";
-import type { IngestionWorkflowRunnerPort } from "../research-query.ports";
+import type {
+  IngestionWorkflowFactory,
+  IngestionWorkflowRunnerPort,
+} from "../research-query.ports";
 import {
   IngestionGraphState,
   type IngestionGraphConfig,
@@ -161,5 +164,9 @@ export class IngestionGraphWorkflow implements IngestionWorkflowRunnerPort {
   }
 }
 
-// Shared workflow instance used by the application.
+// Shared workflow instance and factory used by the composition boundary.
 export const ingestionGraphWorkflow = new IngestionGraphWorkflow();
+
+export const createIngestionGraphWorkflow: IngestionWorkflowFactory = (
+  config = {},
+) => new IngestionGraphWorkflow({}, config);

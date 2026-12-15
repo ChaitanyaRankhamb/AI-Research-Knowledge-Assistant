@@ -1,5 +1,5 @@
 import { Document } from "@langchain/core/documents";
-import type { DocumentMetadata } from "./document-loader.port";
+import type { DocumentMetadata, TextDocument } from "./document-loader.port";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import type {
   ChunkMetadata,
@@ -55,14 +55,14 @@ export class TextSplitterService implements TextSplitterPort {
   /**
    * Step 2 Method: Split raw loaded documents into chunks.
    *
-   * @param documents Array of raw documents from DocumentLoader
+   * @param documents Array of raw TextDocument items from DocumentLoaderPort
    * @param config Optional custom chunk size and overlap
-   * @returns Array of chunked LangChain Documents with ChunkMetadata
+   * @returns Array of chunked TextDocument items with ChunkMetadata
    */
   public async splitDocuments(
-    documents: Document<DocumentMetadata>[],
+    documents: TextDocument<DocumentMetadata>[],
     config?: Partial<TextSplitterConfig>,
-  ): Promise<Document<ChunkMetadata>[]> {
+  ): Promise<TextDocument<ChunkMetadata>[]> {
     if (!documents || documents.length === 0) {
       console.warn(
         "[Ingestion Pipeline: Step 2 - Text Splitter] No documents provided to split.",
@@ -75,14 +75,22 @@ export class TextSplitterService implements TextSplitterPort {
     );
 
     const splitter = this.createSplitter(config);
-    const rawSplits = await splitter.splitDocuments(documents); // it will split the document into chunks.
+    const langChainDocs = documents.map(
+      (doc) =>
+        new Document<DocumentMetadata>({
+          id: doc.id,
+          pageContent: doc.pageContent,
+          metadata: doc.metadata,
+        }),
+    );
+    const rawSplits = await splitter.splitDocuments(langChainDocs); // it will split the document into chunks.
     const totalChunks = rawSplits.length;
 
     console.log(
       `[Ingestion Pipeline: Step 2 - Text Splitter] Successfully created ${totalChunks} chunk(s).`,
     );
 
-     return rawSplits.map((split, index) => {
+    return rawSplits.map((split, index) => {
       const metadata: ChunkMetadata = {
         ...(split.metadata as DocumentMetadata), // 1. Preserve original metadata
         chunkIndex: index + 1,                   // 2. Add 1-based sequential position
@@ -90,10 +98,10 @@ export class TextSplitterService implements TextSplitterPort {
         characterCount: split.pageContent.length,// 4. Chunk character length
       };
 
-      return new Document<ChunkMetadata>({       // 5. Wrap in strongly-typed Document
+      return {
         pageContent: split.pageContent,
         metadata,
-      });
+      };
     });
   }
 

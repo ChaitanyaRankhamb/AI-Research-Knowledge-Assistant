@@ -1,19 +1,18 @@
 
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   type ResearchPlanStep,
   type ResearchStateType,
   GeneratedResearchPlanSchema,
   type GeneratedResearchPlan,
 } from "../../../research-state";
-import { llmProvider, type LlmPort } from "../../../llm";
+import type { LlmMessage, LlmPort } from "../../../llm/llm.port";
 import { sanitizePlanTasks } from "./plan-tasks.utils.js";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
 
 // Rebuilds the research plan using the user's feedback and existing plan.
 export async function replanNode(
   state: ResearchStateType,
-  llm: LlmPort = llmProvider,
+  llm: LlmPort,
 ): Promise<Partial<ResearchStateType>> {
   // Get the current plan and user's requested changes.
   const currentPlan = state.researchPlan || [];
@@ -32,19 +31,21 @@ export async function replanNode(
     .join("\n");
 
   // Define the rules the LLM must follow when revising the plan.
-  const systemMessage = new SystemMessage(
-    `You are an expert research planner. The user has reviewed your research plan and provided feedback/edits.
+  const systemMessage: LlmMessage = {
+    role: "system",
+    content: `You are an expert research planner. The user has reviewed your research plan and provided feedback/edits.
 Your task is to revise, remake, or adjust the research plan according to the user's requests while maintaining clear, logically ordered tasks and dependency relationships ("dependsOn").
 
 Rules:
 1. Incorporate the user's requested additions, removals, or focus changes faithfully.
 2. Provide 3 to 6 task objects with id, title, description, and dependsOn.
 3. Independent tasks should have dependsOn: [] so they can run concurrently in parallel.`,
-  );
+  };
 
   // Provide the research topic, existing plan, and user feedback.
-  const humanMessage = new HumanMessage(
-    `Research topic:
+  const humanMessage: LlmMessage = {
+    role: "user",
+    content: `Research topic:
 ${state.query || "Analyze the supplied document."}
 
 Current Research Plan:
@@ -54,7 +55,7 @@ User Feedback & Requested Edits:
 "${userEdits}"
 
 Generate the revised, dependency-aware research plan.`,
-  );
+  };
 
   // Ask the LLM to generate a structured revised plan.
   let structuredPlan: GeneratedResearchPlan | undefined;

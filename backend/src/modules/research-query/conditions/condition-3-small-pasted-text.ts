@@ -1,4 +1,3 @@
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleSmallPastedText: ResearchConditionHandler = async ({
@@ -12,6 +11,8 @@ const handleSmallPastedText: ResearchConditionHandler = async ({
   researchPlan,
   executionId,
   largeContentThresholdBytes,
+  createDocumentId,
+  runResearchGraph,
   formatResponse,
 }) => {
   if (
@@ -26,8 +27,8 @@ const handleSmallPastedText: ResearchConditionHandler = async ({
     `Condition 3: Small pasted text (${(pastedTextSizeBytes / 1024).toFixed(1)} KB) -> Direct prompt injection and LangGraph execution (${planApprovalStatus})...`,
   );
 
-  const docId = crypto.randomUUID();
-  const graphResult = await researchGraphWorkflow.run({
+  const docId = createDocumentId();
+  const graphResult = await runResearchGraph({
     query: query || "",
     documentMode: "direct",
     document: {

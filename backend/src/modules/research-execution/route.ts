@@ -1,18 +1,28 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { authMiddleware } from "../../middlewares/auth.middleware";
-import { researchExecutionController } from "./research-execution.controller";
+import {
+  researchExecutionController,
+  type ResearchExecutionController,
+} from "./research-execution.controller";
 
-const router = Router();
+export interface ResearchExecutionRouterDeps {
+  authMiddleware?: RequestHandler;
+  controller?: Pick<ResearchExecutionController, "getStatus" | "retry">;
+}
 
-router.use(authMiddleware);
+export function createResearchExecutionRouter(
+  deps: ResearchExecutionRouterDeps = {},
+): Router {
+  const router = Router();
+  const auth = deps.authMiddleware ?? authMiddleware;
+  const controller = deps.controller ?? researchExecutionController;
 
-router.get(
-  "/:executionId",
-  researchExecutionController.getStatus.bind(researchExecutionController),
-);
-router.post(
-  "/:executionId/retry",
-  researchExecutionController.retry.bind(researchExecutionController),
-);
+  router.use(auth);
 
-export default router;
+  router.get("/:executionId", controller.getStatus.bind(controller));
+  router.post("/:executionId/retry", controller.retry.bind(controller));
+
+  return router;
+}
+
+export default createResearchExecutionRouter();

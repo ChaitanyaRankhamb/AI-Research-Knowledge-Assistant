@@ -1,4 +1,3 @@
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleQueryOnly: ResearchConditionHandler = async ({
@@ -10,6 +9,7 @@ const handleQueryOnly: ResearchConditionHandler = async ({
   userPlanEdits,
   researchPlan,
   executionId,
+  runResearchGraph,
   formatResponse,
 }) => {
   // only when user sends only query. no document and no text.
@@ -19,7 +19,7 @@ const handleQueryOnly: ResearchConditionHandler = async ({
     `Condition 1: Pure query only -> Executing LangGraph research workflow (${planApprovalStatus})...`,
   );
 
-  const graphResult = await researchGraphWorkflow.run({
+  const graphResult = await runResearchGraph({
     query,
     documentMode: "none",
     document: null,

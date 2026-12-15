@@ -1,11 +1,13 @@
 
-import { Document } from "@langchain/core/documents";
 import type {
   IngestionGraphConfig,
   IngestionGraphDependencies,
   IngestionGraphStateType,
 } from "../../ingestion-graph.types";
-import type { DocumentMetadata } from "../../../langchain/document-loader.port";
+import type {
+  DocumentMetadata,
+  TextDocument,
+} from "../../../langchain/document-loader.port";
 import {
   toResearchExecutionError,
   type IngestionStepId,
@@ -146,13 +148,13 @@ export async function runTrackedStep<T>(
   }
 }
 
-// Extracts document content and converts it into LangChain Document objects.
+// Extracts document content and converts it into provider-neutral TextDocument objects.
 // All extracted content remains in memory until the next node processes it.
 export async function performExtractionInMemory(
   state: IngestionGraphStateType,
   deps: IngestionGraphDependencies,
-): Promise<Document<DocumentMetadata>[]> {
-  const extractedDocs: Document<DocumentMetadata>[] = [];
+): Promise<TextDocument<DocumentMetadata>[]> {
+  const extractedDocs: TextDocument<DocumentMetadata>[] = [];
 
   // Process the uploaded document when it exceeds the configured size threshold.
   if (state.hasLargeDocument) {
@@ -203,18 +205,16 @@ export async function performExtractionInMemory(
       ? "Pasted Research Text"
       : state.fileName || "Pasted Text";
 
-    // Convert pasted text into a LangChain Document with its source metadata.
-    extractedDocs.push(
-      new Document<DocumentMetadata>({
-        pageContent: state.pastedText,
-        metadata: {
-          source: "pasted-content",
-          fileName: virtualFileName,
-          fileSize: pastedBytes,
-          mimeType: "text/plain",
-        },
-      }),
-    );
+    // Convert pasted text into a TextDocument with its source metadata.
+    extractedDocs.push({
+      pageContent: state.pastedText,
+      metadata: {
+        source: "pasted-content",
+        fileName: virtualFileName,
+        fileSize: pastedBytes,
+        mimeType: "text/plain",
+      },
+    });
   }
 
   // Stop ingestion if neither an uploaded document nor pasted text was extracted.

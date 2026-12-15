@@ -1,7 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { buildDeterministicPointId } from "../langchain/vector-store";
-import { documentLoader } from "../langchain/document-loader";
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleSmallDocumentLargePastedText: ResearchConditionHandler =
@@ -16,6 +12,9 @@ const handleSmallDocumentLargePastedText: ResearchConditionHandler =
     researchPlan,
     executionId,
     largeContentThresholdBytes,
+    extractDocumentText,
+    createDocumentId,
+    runResearchGraph,
     formatResponse,
   }) => {
     if (
@@ -27,12 +26,10 @@ const handleSmallDocumentLargePastedText: ResearchConditionHandler =
       return null;
     }
 
-    const extractedDocText = await documentLoader.extractRawText(document);
-    const pastedDocId = executionId
-      ? buildDeterministicPointId(`doc:${executionId}`)
-      : randomUUID();
+    const extractedDocText = await extractDocumentText(document);
+    const pastedDocId = createDocumentId(executionId);
 
-    const graphResult = await researchGraphWorkflow.run({
+    const graphResult = await runResearchGraph({
       query: query || "",
       documentMode: "ingest",
       document: {

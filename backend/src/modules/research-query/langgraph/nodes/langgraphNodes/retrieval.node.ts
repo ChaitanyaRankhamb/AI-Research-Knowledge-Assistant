@@ -1,15 +1,12 @@
 
-import {
-  vectorStoreProvider,
-  type VectorStorePort,
-} from "../../../langchain/vector-store";
+import type { VectorStorePort } from "../../../langchain/vector-store/vector-store.port";
 import type { ResearchStateType } from "../../../research-state";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
 
 // Retrieves relevant document chunks from the vector store based on the research query.
 export async function retrievalNode(
   state: ResearchStateType,
-  vectorStore: VectorStorePort = vectorStoreProvider,
+  vectorStore: VectorStorePort,
 ): Promise<Partial<ResearchStateType>> {
   const storeName = vectorStore.providerName;
   // Get the document ID to restrict retrieval to the uploaded document.

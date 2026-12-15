@@ -14,22 +14,31 @@ const combinedInputConditions: ResearchConditionHandler[] = [
   handleSmallDocumentLargePastedText,
 ];
 
-const handleDocumentAndPastedText: ResearchConditionHandler = async (
-  context: ResearchConditionContext,
-) => {
-  const { document, pastedText, planApprovalStatus } = context;
-  if (!document || !pastedText) return null;
+/**
+ * Creates a composite handler for requests supplying both an uploaded document
+ * and pasted text, routing to the first matching sub-condition.
+ */
+export const createDocumentAndPastedTextHandler = (
+  handlers: readonly ResearchConditionHandler[] = combinedInputConditions,
+): ResearchConditionHandler => {
+  return async (context: ResearchConditionContext) => {
+    const { document, pastedText, planApprovalStatus } = context;
+    if (!document || !pastedText) return null;
 
-  console.log(
-    `Condition 6: Both Document (${document.originalname}) and Pasted Text provided (${planApprovalStatus})...`,
-  );
+    console.log(
+      `Condition 6: Both Document (${document.originalname}) and Pasted Text provided (${planApprovalStatus})...`,
+    );
 
-  for (const condition of combinedInputConditions) {
-    const response = await condition(context);
-    if (response !== null) return response;
-  }
+    for (const condition of handlers) {
+      const response = await condition(context);
+      if (response !== null) return response;
+    }
 
-  return null;
+    return null;
+  };
 };
+
+const handleDocumentAndPastedText: ResearchConditionHandler =
+  createDocumentAndPastedTextHandler();
 
 export default handleDocumentAndPastedText;

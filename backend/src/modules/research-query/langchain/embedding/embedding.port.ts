@@ -1,4 +1,4 @@
-import type { ChunkMetadata } from "../text-splitter";
+import type { ChunkMetadata } from "../text-splitter.port";
 
 /**
  * Document chunk paired with its generated vector embedding.

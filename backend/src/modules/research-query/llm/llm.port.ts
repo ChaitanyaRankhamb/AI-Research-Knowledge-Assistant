@@ -1,5 +1,17 @@
-import type { BaseMessage } from "@langchain/core/messages";
 import type { z } from "zod";
+
+/**
+ * Provider-neutral message role accepted by LlmPort.
+ */
+export type LlmMessageRole = "system" | "user" | "assistant";
+
+/**
+ * Provider-neutral chat message DTO decoupled from LangChain message classes.
+ */
+export interface LlmMessage {
+  role: LlmMessageRole;
+  content: string;
+}
 
 /**
  * Provider-neutral generation configuration passed to any LLM adapter.
@@ -16,7 +28,7 @@ export interface LlmConfig {
 /**
  * Supported prompt input types accepted by LlmPort methods.
  */
-export type LlmInput = string | BaseMessage[];
+export type LlmInput = string | LlmMessage[];
 
 /**
  * Port interface decoupling workflows and services from concrete LLM SDKs.

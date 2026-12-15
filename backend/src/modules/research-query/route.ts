@@ -1,15 +1,33 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { authMiddleware } from "../../middlewares/auth.middleware";
 import documentUpload from "../../middlewares/document-upload.middleware";
-import { researchQueryController } from "./research-query.controller";
+import {
+  researchQueryController,
+  type ResearchQueryController,
+} from "./research-query.controller";
 
-const router = Router();
+export interface ResearchQueryRouterDeps {
+  authMiddleware?: RequestHandler;
+  documentUpload?: RequestHandler;
+  controller?: Pick<ResearchQueryController, "handleResearchQuery">;
+}
 
-router.post(
-  "/research-query",
-  authMiddleware,
-  documentUpload,
-  researchQueryController.handleResearchQuery.bind(researchQueryController),
-);
+export function createResearchQueryRouter(
+  deps: ResearchQueryRouterDeps = {},
+): Router {
+  const router = Router();
+  const auth = deps.authMiddleware ?? authMiddleware;
+  const upload = deps.documentUpload ?? documentUpload;
+  const controller = deps.controller ?? researchQueryController;
 
-export default router;
+  router.post(
+    "/research-query",
+    auth,
+    upload,
+    controller.handleResearchQuery.bind(controller),
+  );
+
+  return router;
+}
+
+export default createResearchQueryRouter();

@@ -1,4 +1,3 @@
-import type { Document } from "@langchain/core/documents";
 import { Annotation } from "@langchain/langgraph";
 import type { TransactionRunner } from "../../../entities/common/persistence";
 import type { IChunkStorageRepository } from "../../../entities/chunk-storage/chunkStorageRepo";
@@ -7,6 +6,7 @@ import type {
   DocumentLoaderPort,
   DocumentMetadata,
   ResearchDocumentFile,
+  TextDocument,
 } from "../langchain/document-loader.port";
 import type { EmbeddingPort } from "../langchain/embedding/embedding.port";
 import type { TextSplitterPort } from "../langchain/text-splitter.port";
@@ -28,7 +28,7 @@ export const IngestionGraphState = Annotation.Root({
   pastedTextSizeBytes: Annotation<number | undefined>(), // Size of the pasted text.
   hasLargeDocument: Annotation<boolean>(), // Indicates whether document ingestion is required.
   hasLargePastedText: Annotation<boolean>(), // Indicates whether pasted-text ingestion is required.
-  extractedDocuments: Annotation<Document<DocumentMetadata>[] | undefined>(), // Extracted LangChain documents.
+  extractedDocuments: Annotation<TextDocument<DocumentMetadata>[] | undefined>(), // Extracted document DTOs.
   totalLoadedDocs: Annotation<number>(), // Total number of extracted documents.
   totalChunks: Annotation<number>(), // Total number of generated chunks.
   totalPastedChunks: Annotation<number>(), // Chunks generated from pasted text.

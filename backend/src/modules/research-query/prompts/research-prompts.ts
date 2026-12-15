@@ -1,9 +1,4 @@
-import {
-  SystemMessage,
-  HumanMessage,
-  AIMessage,
-  type BaseMessage,
-} from "@langchain/core/messages";
+import type { LlmMessage } from "../llm/llm.port";
 import type { ResearchStateType } from "../research-state";
 import { createGeneralResearchPrompt } from "./query-only-prompt";
 import { createDirectDocumentPrompt } from "./small-document-query-prompt";
@@ -38,13 +33,13 @@ export const RESEARCH_SYSTEM_PROMPT = `You are a Senior AI Research and Knowledg
  * Unified Prompt Dispatcher for LangGraph
  *
  * Inspects state.documentMode, converts conversationHistory into
- * SystemMessage, AIMessage, and HumanMessage instances, and attaches
+ * provider-neutral LlmMessage DTOs, and attaches
  * the mode-appropriate prompt at the end.
  *
  * @param state ResearchStateType from LangGraph
- * @returns Array of LangChain BaseMessage objects ready for llmService
+ * @returns Array of LlmMessage objects ready for LlmPort
  */
-export function buildPromptForState(state: ResearchStateType): BaseMessage[] {
+export function buildPromptForState(state: ResearchStateType): LlmMessage[] {
   let userContent = "";
 
   switch (state.documentMode) {
@@ -100,25 +95,25 @@ export function buildPromptForState(state: ResearchStateType): BaseMessage[] {
     userContent += `\n\n## Verified Web Search Sources & References\n\n${webSourcesFormatted}`;
   }
 
-  // Convert previous dialogue turns into HumanMessage and AIMessage instances
-  const historyMessages: BaseMessage[] = (state.conversationHistory || []).map(
+  // Convert previous dialogue turns into provider-neutral LlmMessage objects
+  const historyMessages: LlmMessage[] = (state.conversationHistory || []).map(
     (msg) => {
       switch (msg.role) {
         case "assistant":
-          return new AIMessage(msg.content);
+          return { role: "assistant", content: msg.content };
         case "system":
-          return new SystemMessage(msg.content);
+          return { role: "system", content: msg.content };
         case "user":
         default:
-          return new HumanMessage(msg.content);
+          return { role: "user", content: msg.content };
       }
     },
   );
 
   return [
-    new SystemMessage(RESEARCH_SYSTEM_PROMPT),
+    { role: "system", content: RESEARCH_SYSTEM_PROMPT },
     ...historyMessages,
-    new HumanMessage(userContent),
+    { role: "user", content: userContent },
   ];
 }
 

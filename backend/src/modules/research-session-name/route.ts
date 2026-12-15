@@ -1,13 +1,29 @@
-import { Router } from "express";
+import { Router, type RequestHandler } from "express";
 import { authMiddleware } from "../../middlewares/auth.middleware";
-import { researchSessionNameController } from "./research-session-name.controller";
+import {
+  researchSessionNameController,
+  type ResearchSessionNameController,
+} from "./research-session-name.controller";
 
-const router = Router();
+export interface ResearchSessionNameRouterDeps {
+  authMiddleware?: RequestHandler;
+  controller?: Pick<ResearchSessionNameController, "handleGenerateName">;
+}
 
-router.post(
-  "/research-session-name",
-  authMiddleware,
-  researchSessionNameController.handleGenerateName,
-);
+export function createResearchSessionNameRouter(
+  deps: ResearchSessionNameRouterDeps = {},
+): Router {
+  const router = Router();
+  const auth = deps.authMiddleware ?? authMiddleware;
+  const controller = deps.controller ?? researchSessionNameController;
 
-export default router;
+  router.post(
+    "/research-session-name",
+    auth,
+    controller.handleGenerateName.bind(controller),
+  );
+
+  return router;
+}
+
+export default createResearchSessionNameRouter();

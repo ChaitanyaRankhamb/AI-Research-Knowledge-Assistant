@@ -4,7 +4,11 @@ import type {
   ResearchPlanStep,
   ResearchStateType,
 } from "../research-state";
-import type { ResearchDocumentFile } from "../langchain/document-loader";
+import type {
+  DocumentLoaderPort,
+  ResearchDocumentFile,
+  ResearchWorkflowRunnerPort,
+} from "../research-query.ports";
 
 export interface ResearchConditionContext {
   query: string | undefined;
@@ -18,6 +22,9 @@ export interface ResearchConditionContext {
   researchPlan: ResearchPlanStep[];
   executionId?: string;
   largeContentThresholdBytes: number;
+  runResearchGraph: ResearchWorkflowRunnerPort["run"];
+  extractDocumentText: DocumentLoaderPort["extractRawText"];
+  createDocumentId: (executionId?: string) => string;
   formatResponse: (
     mode: string,
     query: string | null,

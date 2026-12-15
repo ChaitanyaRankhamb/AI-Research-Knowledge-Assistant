@@ -1,6 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { buildDeterministicPointId } from "../langchain/vector-store";
-import { researchGraphWorkflow } from "../langgraph/research-graph";
 import type { ResearchConditionHandler } from "./condition-context";
 
 const handleLargePastedText: ResearchConditionHandler = async ({
@@ -14,6 +11,8 @@ const handleLargePastedText: ResearchConditionHandler = async ({
   researchPlan,
   executionId,
   largeContentThresholdBytes,
+  createDocumentId,
+  runResearchGraph,
   formatResponse,
 }) => {
   if (
@@ -28,10 +27,8 @@ const handleLargePastedText: ResearchConditionHandler = async ({
     `Condition 5: Large pasted text (${(pastedTextSizeBytes / (1024 * 1024)).toFixed(2)} MB) -> Running LangGraph RAG with ingestionNode (${planApprovalStatus})...`,
   );
 
-  const docId = executionId
-    ? buildDeterministicPointId(`doc:${executionId}`)
-    : randomUUID();
-  const graphResult = await researchGraphWorkflow.run({
+  const docId = createDocumentId(executionId);
+  const graphResult = await runResearchGraph({
     query: query || "",
     documentMode: "ingest",
     document: {

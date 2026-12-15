@@ -2,6 +2,7 @@ import type {
   DocumentLoaderPort,
   DocumentMetadata,
   ResearchDocumentFile,
+  TextDocument,
 } from "./langchain/document-loader.port";
 import { LARGE_DOCUMENT_THRESHOLD_BYTES } from "./langchain/document-loader.port";
 import type {
@@ -19,9 +20,29 @@ export type {
   DocumentLoaderPort,
   DocumentMetadata,
   ResearchDocumentFile,
+  TextDocument,
   TextSplitterConfig,
   TextSplitterPort,
 };
+
+/**
+ * Port interface defining the node and router handlers consumed by ResearchGraphWorkflow.
+ */
+export interface ResearchGraphNodesPort {
+  routeByDocumentMode(
+    state: ResearchStateType,
+  ): "retrievalNode" | "prepareResearchStepNode";
+  plannerNode(state: ResearchStateType): Promise<Partial<ResearchStateType>>;
+  replanNode(state: ResearchStateType): Promise<Partial<ResearchStateType>>;
+  ingestionNode(state: ResearchStateType): Promise<Partial<ResearchStateType>>;
+  retrievalNode(state: ResearchStateType): Promise<Partial<ResearchStateType>>;
+  executeConcurrentResearchStepsNode(
+    state: ResearchStateType,
+  ): Promise<Partial<ResearchStateType>>;
+  generateAnswerNode(
+    state: ResearchStateType,
+  ): Promise<Partial<ResearchStateType>>;
+}
 
 /**
  * Port interface for executing the compiled research workflow graph.
