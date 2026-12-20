@@ -117,10 +117,10 @@ export class MongoOutboxEventRepository implements IOutboxEventRepository {
     // Convert the abstraction's transaction session into a Mongoose session.
     const clientSession = session as ClientSession | undefined;
 
-    // Persist all events, participating in the transaction when provided.
+    // Persist all events sequentially inside the transaction when a session is provided.
     const createdDocs = await OutboxEventModel.create(
       docsToInsert,
-      clientSession ? { session: clientSession } : undefined,
+      clientSession ? { session: clientSession, ordered: true } : undefined,
     );
 
     // Return domain entities instead of exposing Mongoose documents.

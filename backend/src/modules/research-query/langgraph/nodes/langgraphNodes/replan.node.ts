@@ -8,12 +8,14 @@ import {
 import type { LlmMessage, LlmPort } from "../../../llm/llm.port";
 import { sanitizePlanTasks } from "./plan-tasks.utils.js";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
+import { measurePerformance } from "../../../../../utils/performance-monitor";
 
 // Rebuilds the research plan using the user's feedback and existing plan.
 export async function replanNode(
   state: ResearchStateType,
   llm: LlmPort,
 ): Promise<Partial<ResearchStateType>> {
+  return measurePerformance("Replanner", state.executionId, async () => {
   // Get the current plan and user's requested changes.
   const currentPlan = state.researchPlan || [];
   const userEdits = state.userPlanEdits?.trim() || "Please refine the plan.";
@@ -100,4 +102,5 @@ Generate the revised, dependency-aware research plan.`,
     userPlanEdits: undefined, // Clear edits once processed
     planIterationCount: (state.planIterationCount || 1) + 1,
   };
+  });
 }

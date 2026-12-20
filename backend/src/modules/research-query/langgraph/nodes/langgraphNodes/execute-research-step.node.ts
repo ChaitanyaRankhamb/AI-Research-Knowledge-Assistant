@@ -15,6 +15,7 @@ import {
   toResearchExecutionError,
 } from "../../../../../entities/research-execution/researchExecution";
 import { AppError } from "../../../../../Error/appError";
+import { measurePerformance } from "../../../../../utils/performance-monitor";
 
 /**
  * Collects findings from completed prerequisite tasks.
@@ -270,6 +271,7 @@ export async function executeConcurrentResearchStepsNode(
   webSearch: WebSearchPort,
   executionRepo: ResearchStepExecutionRepo,
 ): Promise<Partial<ResearchStateType>> {
+  return measurePerformance("Execute", state.executionId, async () => {
   const executionId = state.executionId;
 
   // Reuse the existing worker ID or generate one for this execution.
@@ -500,6 +502,7 @@ export async function executeConcurrentResearchStepsNode(
     researchPlan: workingPlan,
     searchResults: dedupedSearchResults,
   };
+  });
 }
 
 // Keep the previous export name available for existing imports.

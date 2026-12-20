@@ -2,12 +2,14 @@
 import type { VectorStorePort } from "../../../langchain/vector-store/vector-store.port";
 import type { ResearchStateType } from "../../../research-state";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
+import { measurePerformance } from "../../../../../utils/performance-monitor";
 
 // Retrieves relevant document chunks from the vector store based on the research query.
 export async function retrievalNode(
   state: ResearchStateType,
   vectorStore: VectorStorePort,
 ): Promise<Partial<ResearchStateType>> {
+  return measurePerformance("Retriever", state.executionId, async () => {
   const storeName = vectorStore.providerName;
   // Get the document ID to restrict retrieval to the uploaded document.
   const documentId = state.document?.documentId;
@@ -56,4 +58,5 @@ export async function retrievalNode(
 
   // Store the retrieved evidence in LangGraph state.
   return { retrievedChunks };
+  });
 }

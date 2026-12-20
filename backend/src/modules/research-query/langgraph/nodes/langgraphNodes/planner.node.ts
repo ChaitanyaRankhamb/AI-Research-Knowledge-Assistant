@@ -8,12 +8,14 @@ import {
 import type { LlmMessage, LlmPort } from "../../../llm/llm.port";
 import { createFallbackPlan, sanitizePlanTasks } from "./plan-tasks.utils.js";
 import { logWorkflowError } from "../../../../../utils/api-error-handler";
+import { measurePerformance } from "../../../../../utils/performance-monitor";
 
 // Generates a dependency-aware research plan using the LLM.
 export async function plannerNode(
   state: ResearchStateType,
   llm: LlmPort,
 ): Promise<Partial<ResearchStateType>> {
+  return measurePerformance("Planner", state.executionId, async () => {
   console.log(
     `[LangGraph Node: plannerNode] Creating dependency-aware research tasks for "${state.query || "[Document Analysis]"}"...`,
   );
@@ -85,4 +87,5 @@ Create the dependency-aware research plan.`,
     researchPlan,
     planApprovalStatus: "awaiting_approval",
   };
+  });
 }

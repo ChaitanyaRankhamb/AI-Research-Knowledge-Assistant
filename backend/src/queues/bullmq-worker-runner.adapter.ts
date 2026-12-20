@@ -58,9 +58,18 @@ export class BullMqWorkerRunnerAdapter implements JobWorkerRunnerPort {
       const worker = this.createWorker(
         registration.queueName,
         async (job: Job) => {
-          // Calculate the current attempt and configured maximum attempts.
+          // Calculate the current attempt, configured max attempts, and separate queue wait time.
           const maxAttempts = job.opts?.attempts ?? 1;
           const attemptNumber = (job.attemptsMade ?? 0) + 1;
+          const queueWaitMs =
+            typeof job.timestamp === "number"
+              ? Math.max(
+                  0,
+                  (typeof job.processedOn === "number"
+                    ? job.processedOn
+                    : Date.now()) - job.timestamp,
+                )
+              : undefined;
 
           try {
             // Pass queue-independent job data to the registered processor.
@@ -69,6 +78,7 @@ export class BullMqWorkerRunnerAdapter implements JobWorkerRunnerPort {
               attemptNumber,
               maxAttempts,
               jobId: job.id,
+              ...(queueWaitMs !== undefined ? { queueWaitMs } : {}),
             });
           } catch (error: unknown) {
             // Prevent BullMQ from retrying jobs marked as non-retryable.

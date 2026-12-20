@@ -1,4 +1,5 @@
 import { AppError } from "../../Error/appError";
+import { measurePerformance } from "../../utils/performance-monitor";
 import { llmProvider, type LlmPort } from "../research-query/llm";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
 import {
@@ -138,13 +139,18 @@ export class ResearchSessionNameService {
       throw new AppError("Research session not found", 404);
     }
 
-    // Generate a meaningful session name using the injected LLM port.
-    const response = await this.deps.llm.generateResponse(
-      [
-        { role: "system", content: RESEARCH_SESSION_NAME_SYSTEM_PROMPT },
-        { role: "user", content: session.getInitialQuery() },
-      ],
-      { temperature: 0.2, maxOutputTokens: 64 },
+    // Generate a meaningful session name using the injected LLM port and measure LLM latency.
+    const response = await measurePerformance(
+      "SessionNamingLLM",
+      `session:${sessionId}`,
+      () =>
+        this.deps.llm.generateResponse(
+          [
+            { role: "system", content: RESEARCH_SESSION_NAME_SYSTEM_PROMPT },
+            { role: "user", content: session.getInitialQuery() },
+          ],
+          { temperature: 0.2, maxOutputTokens: 64 },
+        ),
     );
 
     // Clean the LLM response by removing quotes and extra whitespace.

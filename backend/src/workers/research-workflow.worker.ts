@@ -17,9 +17,14 @@ import type { ResearchSession } from "../entities/research-session/researchSessi
 import {
   LARGE_DOCUMENT_THRESHOLD_BYTES,
   type DocumentLoaderPort,
+  type ResearchDocumentFile,
 } from "../modules/research-query/research-query.ports";
 import { fileService } from "../modules/research-query/object-storage";
 import { researchQueryService } from "../modules/research-query/research-query.service";
+import {
+  logExecutionSummary,
+  measurePerformance,
+} from "../utils/performance-monitor";
 
 
 export interface ResearchWorkflowWorkerDeps {
@@ -100,7 +105,7 @@ export async function processResearchWorkflowJob(
     }
 
     // Retrieve the uploaded document from object storage when the execution requires it.
-    let document;
+    let document: ResearchDocumentFile | undefined;
     if (execution.input.document) {
       const storedDocument = execution.input.document;
       if (
@@ -150,26 +155,35 @@ export async function processResearchWorkflowJob(
       null,
     );
 
-    // Execute the appropriate LangGraph workflow based on the requested phase.
-    await deps.processQuery(
-      session.getUserId().toString(),
-      execution.input.query,
-      execution.input.pastedText,
-      document,
-      execution.input.conversationHistory,
-      {
-        action:
-          phase === "execute"
-            ? "approve_plan"
-            : phase === "replan"
-              ? "edit_plan"
-              : "generate_plan",
-        userPlanEdits: execution.input.userPlanEdits,
-        sessionId: session.getId().toString(),
-        executionId,
-        requestId: execution.requestId,
-        executeInWorker: true,
-      },
+    const resolvedSession = session;
+    const resolvedDocument = document;
+
+    // Execute the appropriate LangGraph workflow and measure total worker workflow time (excluding queue wait).
+    await measurePerformance(
+      "ResearchWorkflow",
+      executionId,
+      () =>
+        deps.processQuery(
+          resolvedSession.getUserId().toString(),
+          execution.input.query,
+          execution.input.pastedText,
+          resolvedDocument,
+          execution.input.conversationHistory,
+          {
+            action:
+              phase === "execute"
+                ? "approve_plan"
+                : phase === "replan"
+                  ? "edit_plan"
+                  : "generate_plan",
+            userPlanEdits: execution.input.userPlanEdits,
+            sessionId: resolvedSession.getId().toString(),
+            executionId,
+            requestId: execution.requestId,
+            executeInWorker: true,
+          },
+        ),
+      job.queueWaitMs !== undefined ? { queueWaitMs: job.queueWaitMs } : undefined,
     );
   } catch (error: unknown) {
     // Normalize the error into a consistent execution error structure.
@@ -217,6 +231,8 @@ export async function processResearchWorkflowJob(
 
     // Re-throw retryable errors so the queue broker can apply its retry strategy.
     throw error;
+  } finally {
+    logExecutionSummary(executionId);
   }
 }
 

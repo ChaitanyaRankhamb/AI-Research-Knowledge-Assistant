@@ -9,6 +9,7 @@ import {
   logWorkflowError,
   WorkflowError,
 } from "../../../../../utils/api-error-handler";
+import { measurePerformance } from "../../../../../utils/performance-monitor";
 
 export interface IngestionNodeDeps {
   ingestionWorkflow: IngestionWorkflowRunnerPort;
@@ -27,6 +28,7 @@ export async function ingestionNode(
   state: ResearchStateType,
   deps: IngestionNodeDeps,
 ): Promise<Partial<ResearchStateType>> {
+  return measurePerformance("Ingestion", state.executionId, async () => {
 
   // Skip ingestion when the current research request does not require document ingestion.
   if (state.documentMode !== "ingest") {
@@ -157,4 +159,5 @@ export async function ingestionNode(
     });
     throw new WorkflowError(formatted);
   }
+  });
 }

@@ -10,6 +10,10 @@ import {
   researchSessionNameService,
   type ResearchSessionNameService,
 } from "../modules/research-session-name/research-session-name.service";
+import {
+  logExecutionSummary,
+  measurePerformance,
+} from "../utils/performance-monitor";
 
 export interface SessionNamingWorkerDeps {
   sessions: Pick<
@@ -28,6 +32,7 @@ export async function processSessionNamingJob(
 ): Promise<void> {
   // Extract session and user IDs from the queued job.
   const { sessionId, userId } = job.payload;
+  const perfExecutionId = `session:${sessionId}`;
   let ownsSession = false;
 
   try {
@@ -64,8 +69,13 @@ export async function processSessionNamingJob(
     // Mark the name-generation process as started.
     await deps.sessions.setGeneratedNameStatus(sessionId, "processing");
 
-    // Generate a meaningful research session name using the naming service.
-    await deps.namingService.generateNameForWorker(userId, sessionId);
+    // Generate a meaningful research session name and measure worker execution time (excluding queue wait).
+    await measurePerformance(
+      "SessionNaming",
+      perfExecutionId,
+      () => deps.namingService.generateNameForWorker(userId, sessionId),
+      job.queueWaitMs !== undefined ? { queueWaitMs: job.queueWaitMs } : undefined,
+    );
   } catch (error: unknown) {
     // Extract the HTTP status code when available.
     const statusCode =
@@ -107,6 +117,10 @@ export async function processSessionNamingJob(
 
     // Re-throw retryable errors so the queue broker can apply its retry strategy.
     throw error;
+  } finally {
+    if (ownsSession) {
+      logExecutionSummary(perfExecutionId);
+    }
   }
 }
 

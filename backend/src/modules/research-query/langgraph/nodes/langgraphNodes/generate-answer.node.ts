@@ -6,12 +6,14 @@ import {
 import type { LlmPort } from "../../../llm/llm.port";
 import { buildPromptForState } from "../../../prompts/research-prompts";
 import { logWorkflowError, WorkflowError } from "../../../../../utils/api-error-handler";
+import { measurePerformance } from "../../../../../utils/performance-monitor";
 
 // Generates the final research answer after all research tasks are completed.
 export async function generateAnswerNode(
   state: ResearchStateType,
   llm: LlmPort,
 ): Promise<Partial<ResearchStateType>> {
+  return measurePerformance("Answer Generation", state.executionId, async () => {
 
   // Check whether every research task has been completed successfully.
   const incompleteSteps = state.researchPlan.filter(
@@ -64,4 +66,5 @@ export async function generateAnswerNode(
     finalAnswer: answer,
     conversationHistory: updatedHistory,
   };
+  });
 }

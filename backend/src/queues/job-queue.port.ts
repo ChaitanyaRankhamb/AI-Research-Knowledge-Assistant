@@ -19,6 +19,8 @@ export interface JobContext<TPayload> {
   /** Maximum attempts allowed before the job reaches a terminal failure. */
   maxAttempts: number;
   jobId?: string;
+  /** Time spent waiting in the queue broker before worker execution began (ms). */
+  queueWaitMs?: number;
 }
 
 /**
