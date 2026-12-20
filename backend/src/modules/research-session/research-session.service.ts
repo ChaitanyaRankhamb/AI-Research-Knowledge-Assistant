@@ -1,5 +1,6 @@
 import {
   idempotencyRecordRepo,
+  outboxEventRepo,
   researchExecutionRepo,
   researchMessageRepo,
   researchPlanVersionRepo,
@@ -8,6 +9,7 @@ import {
 } from "../../database";
 import type { TransactionRunner } from "../../entities/common/persistence";
 import type { IIdempotencyRecordRepository } from "../../entities/idempotency-records/idempotencyRecordRepo";
+import type { IOutboxEventRepository } from "../../entities/outbox/outboxEventRepo";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
@@ -36,6 +38,10 @@ export interface ResearchSessionServiceDeps {
     IIdempotencyRecordRepository,
     "deleteBySessionOrExecutions"
   >;
+  outboxEvents: Pick<
+    IOutboxEventRepository,
+    "deleteUnpublishedByAggregateIds"
+  >;
   runTransaction: TransactionRunner;
   namingQueue: Pick<SessionNamingQueuePort, "removeJob">;
   removeNamingJob?: (sessionId: string) => Promise<boolean>;
@@ -47,6 +53,7 @@ export class ResearchSessionService {
   private readonly plans: ResearchSessionServiceDeps["plans"];
   private readonly executions: ResearchSessionServiceDeps["executions"];
   private readonly idempotencyRecords: ResearchSessionServiceDeps["idempotencyRecords"];
+  private readonly outboxEvents: ResearchSessionServiceDeps["outboxEvents"];
   private readonly runTransaction: ResearchSessionServiceDeps["runTransaction"];
   private readonly removeNamingJob: (sessionId: string) => Promise<boolean>;
 
@@ -56,6 +63,7 @@ export class ResearchSessionService {
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
     this.idempotencyRecords = deps.idempotencyRecords ?? idempotencyRecordRepo;
+    this.outboxEvents = deps.outboxEvents ?? outboxEventRepo;
     this.runTransaction = deps.runTransaction ?? runInTransaction;
     const namingQueue = deps.namingQueue ?? sessionNamingQueue;
     this.removeNamingJob =
@@ -177,6 +185,10 @@ export class ResearchSessionService {
       await this.idempotencyRecords.deleteBySessionOrExecutions(
         sessionId,
         executionIds,
+        dbSession,
+      );
+      await this.outboxEvents.deleteUnpublishedByAggregateIds(
+        [sessionId, ...executionIds],
         dbSession,
       );
 

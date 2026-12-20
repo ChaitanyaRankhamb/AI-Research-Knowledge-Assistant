@@ -7,6 +7,7 @@ import type {
 import type { ResearchDocumentFile } from "./research-query.ports";
 import {
   idempotencyRecordRepo,
+  outboxEventRepo,
   researchExecutionRepo,
   researchMessageRepo,
   researchPlanVersionRepo,
@@ -23,16 +24,18 @@ import {
   type IdempotencyRecord,
 } from "../../entities/idempotency-records/idempotencyRecord";
 import type { IIdempotencyRecordRepository } from "../../entities/idempotency-records/idempotencyRecordRepo";
+import {
+  createResearchRequestedOutboxEvent,
+  createResearchSessionCreatedOutboxEvent,
+  type NewOutboxEvent,
+  type ResearchRequestedPhase,
+} from "../../entities/outbox/outboxEvent";
+import type { IOutboxEventRepository } from "../../entities/outbox/outboxEventRepo";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchMessageRepository } from "../../entities/research-message/researchMessageRepo";
 import type { IResearchPlanVersionRepository } from "../../entities/research-plan/researchPlanRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import type { ResearchExecutionInput } from "../../entities/research-execution/researchExecution";
-import {
-  researchWorkflowQueue,
-  type ResearchWorkflowPhase,
-  type ResearchWorkflowQueuePort,
-} from "../../queues";
 import { AppError } from "../../Error/appError";
 import { researchQueryPlanService } from "./research-query-plan.service";
 import {
@@ -123,6 +126,11 @@ export type ResearchQueryIdempotencyPort = Pick<
   "findByScope" | "createRecord"
 >;
 
+export type ResearchQueryOutboxPort = Pick<
+  IOutboxEventRepository,
+  "insertEvents"
+>;
+
 export interface ResearchQueryDocumentServicePort {
   uploadDocument(
     userId: string,
@@ -152,8 +160,8 @@ export class ResearchQueryService {
   private readonly plans: Pick<IResearchPlanVersionRepository, "findById">;
   private readonly executions: ResearchQueryExecutionPort;
   private readonly idempotencyRecords: ResearchQueryIdempotencyPort;
+  private readonly outboxEvents: ResearchQueryOutboxPort;
   private readonly runTransaction: TransactionRunner;
-  private readonly workflowQueue: Pick<ResearchWorkflowQueuePort, "enqueue">;
   private readonly sessionService: Pick<
     ResearchQuerySessionService,
     "resolveSession"
@@ -180,8 +188,8 @@ export class ResearchQueryService {
       plans?: Pick<IResearchPlanVersionRepository, "findById">;
       executions?: ResearchQueryExecutionPort;
       idempotencyRecords?: ResearchQueryIdempotencyPort;
+      outboxEvents?: ResearchQueryOutboxPort;
       runTransaction?: TransactionRunner;
-      workflowQueue?: Pick<ResearchWorkflowQueuePort, "enqueue">;
       sessionService?: Pick<ResearchQuerySessionService, "resolveSession">;
       retryExecution?: (
         userId: string,
@@ -201,8 +209,8 @@ export class ResearchQueryService {
     this.plans = deps.plans ?? researchPlanVersionRepo;
     this.executions = deps.executions ?? researchExecutionRepo;
     this.idempotencyRecords = deps.idempotencyRecords ?? idempotencyRecordRepo;
+    this.outboxEvents = deps.outboxEvents ?? outboxEventRepo;
     this.runTransaction = deps.runTransaction ?? runInTransaction;
-    this.workflowQueue = deps.workflowQueue ?? researchWorkflowQueue;
     this.sessionService = deps.sessionService ?? researchQuerySessionService;
     this.retryExecution =
       deps.retryExecution ??
@@ -344,7 +352,7 @@ export class ResearchQueryService {
       | {
           alreadyActive: false;
           executionId: string;
-          phase: ResearchWorkflowPhase;
+          phase: ResearchRequestedPhase;
           retryCount: number;
           sessionId: string;
           requestId: string;
@@ -392,31 +400,6 @@ export class ResearchQueryService {
 
     if (txResult.alreadyActive) {
       return txResult.responsePayload;
-    }
-
-    try {
-      // Enqueue the research workflow after MongoDB transaction commit.
-      await this.workflowQueue.enqueue({
-        executionId: txResult.executionId,
-        phase: txResult.phase,
-        retryCount: txResult.retryCount,
-      });
-    } catch (error: unknown) {
-      // Mark the execution as failed if the job cannot be scheduled.
-      await this.executions.setExecutionStatus(
-        txResult.executionId,
-        "failed",
-        {
-          message:
-            error instanceof Error
-              ? `Research job could not be queued: ${error.message}`
-              : "Research job could not be queued.",
-          name: error instanceof Error ? error.name : undefined,
-          occurredAt: new Date(),
-        },
-      );
-
-      throw error;
     }
 
     return {
@@ -498,7 +481,7 @@ export class ResearchQueryService {
     | {
         alreadyActive: false;
         executionId: string;
-        phase: ResearchWorkflowPhase;
+        phase: ResearchRequestedPhase;
         retryCount: number;
         sessionId: string;
         requestId: string;
@@ -550,6 +533,8 @@ export class ResearchQueryService {
         409,
       );
     }
+
+    const isNewSession = !options?.sessionId && !existingRequestExecution;
 
     const session = await this.sessionService.resolveSession({
       userId,
@@ -692,7 +677,7 @@ export class ResearchQueryService {
       }
     }
 
-    const phase: ResearchWorkflowPhase =
+    const phase: ResearchRequestedPhase =
       planApprovalStatus === "approved"
         ? "execute"
         : planApprovalStatus === "edit_requested"
@@ -758,8 +743,8 @@ export class ResearchQueryService {
       dbSession,
     );
 
-    // Insert the idempotency record atomically inside the same transaction so
-    // concurrent duplicate inserts trigger DuplicateIdempotencyRecordError and roll back cleanly.
+    // Insert the idempotency record and outbox events atomically inside the same
+    // transaction so domain state and asynchronous work commit or roll back together.
     await this.idempotencyRecords.createRecord(
       {
         idempotencyKey,
@@ -771,6 +756,25 @@ export class ResearchQueryService {
       },
       dbSession,
     );
+
+    const outboxToInsert: NewOutboxEvent[] = [
+      createResearchRequestedOutboxEvent({
+        executionId,
+        phase,
+        retryCount: execution.retryCount ?? 0,
+      }),
+    ];
+
+    if (isNewSession && !session.getGeneratedName()) {
+      outboxToInsert.push(
+        createResearchSessionCreatedOutboxEvent({
+          sessionId: session.getId().toString(),
+          userId,
+        }),
+      );
+    }
+
+    await this.outboxEvents.insertEvents(outboxToInsert, dbSession);
 
     return {
       alreadyActive: false,

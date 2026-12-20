@@ -6,6 +6,7 @@ export {
   type ResearchQueryDocumentServicePort,
   type ResearchQueryExecutionPort,
   type ResearchQueryIdempotencyPort,
+  type ResearchQueryOutboxPort,
   type ResearchQueryPlanServicePort,
   type ResearchQueryWorkerServicePort,
 } from "./research-query.service";

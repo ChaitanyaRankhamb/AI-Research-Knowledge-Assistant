@@ -1,12 +1,16 @@
 
-import { researchExecutionRepo, researchSessionRepo } from "../../database";
+import {
+  outboxEventRepo,
+  researchExecutionRepo,
+  researchSessionRepo,
+  runInTransaction,
+} from "../../database";
+import type { TransactionRunner } from "../../entities/common/persistence";
+import { createResearchRequestedOutboxEvent } from "../../entities/outbox/outboxEvent";
+import type { IOutboxEventRepository } from "../../entities/outbox/outboxEventRepo";
 import type { IResearchExecutionRepository } from "../../entities/research-execution/researchExecutionRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import { AppError } from "../../Error/appError";
-import {
-  researchWorkflowQueue,
-  type ResearchWorkflowQueuePort,
-} from "../../queues";
 
 export interface ResearchExecutionServiceDeps {
   executions: Pick<
@@ -14,18 +18,21 @@ export interface ResearchExecutionServiceDeps {
     "findByExecutionId" | "prepareRetry" | "setExecutionStatus"
   >;
   sessions: Pick<IResearchSessionRepository, "findById" | "updateSession">;
-  workflowQueue: Pick<ResearchWorkflowQueuePort, "enqueue">;
+  outboxEvents: Pick<IOutboxEventRepository, "insertEvents">;
+  runTransaction: TransactionRunner;
 }
 
 export class ResearchExecutionService {
   private readonly executions: ResearchExecutionServiceDeps["executions"];
   private readonly sessions: ResearchExecutionServiceDeps["sessions"];
-  private readonly workflowQueue: ResearchExecutionServiceDeps["workflowQueue"];
+  private readonly outboxEvents: ResearchExecutionServiceDeps["outboxEvents"];
+  private readonly runTransaction: ResearchExecutionServiceDeps["runTransaction"];
 
   constructor(deps: Partial<ResearchExecutionServiceDeps> = {}) {
     this.executions = deps.executions ?? researchExecutionRepo;
     this.sessions = deps.sessions ?? researchSessionRepo;
-    this.workflowQueue = deps.workflowQueue ?? researchWorkflowQueue;
+    this.outboxEvents = deps.outboxEvents ?? outboxEventRepo;
+    this.runTransaction = deps.runTransaction ?? runInTransaction;
   }
   public async getStatus(userId: string, executionId: string) {
     // Fetch the execution record using its unique execution ID.
@@ -97,17 +104,19 @@ export class ResearchExecutionService {
       throw new AppError("Research execution not found.", 404);
     }
 
-    // If already pending, avoid creating another retry and ensure the job is queued when appropriate.
+    // If already pending, avoid creating another retry and re-emit an outbox event when appropriate.
     if (execution.status === "pending") {
       if (
         execution.input.phase === "execute" ||
         session.getStatus() !== "awaiting_plan_approval"
       ) {
-        await this.workflowQueue.enqueue({
-          executionId,
-          phase: execution.input.phase,
-          retryCount: execution.retryCount ?? 0,
-        });
+        await this.outboxEvents.insertEvents([
+          createResearchRequestedOutboxEvent({
+            executionId,
+            phase: execution.input.phase,
+            retryCount: execution.retryCount ?? 0,
+          }),
+        ]);
       }
 
       return {
@@ -125,36 +134,29 @@ export class ResearchExecutionService {
       );
     }
 
-    // Reset the failed execution and increment its retry count.
-    const retryCount = await this.executions.prepareRetry(executionId);
-
     const phase = execution.input.phase;
 
-    // Update the session status according to the execution phase.
-    session.updateStatus(phase === "execute" ? "executing" : "planning");
-    await this.sessions.updateSession(session);
-
-    try {
-      // Add the retry job to the workflow queue port.
-      await this.workflowQueue.enqueue({ executionId, phase, retryCount });
-    } catch (error: unknown) {
-      // Mark the execution as failed again if queue submission fails.
-      await this.executions.setExecutionStatus(
+    // Atomically reset the execution, update the session status, and record the outbox event.
+    await this.runTransaction(async (dbSession) => {
+      const retryCount = await this.executions.prepareRetry(
         executionId,
-        "failed",
-        {
-          message:
-            error instanceof Error
-              ? `Research retry could not be queued: ${error.message}`
-              : "Research retry could not be queued.",
-          name: error instanceof Error ? error.name : undefined,
-          occurredAt: new Date(),
-        },
+        dbSession,
       );
 
-      // Propagate the error to the global error handler.
-      throw error;
-    }
+      session.updateStatus(phase === "execute" ? "executing" : "planning");
+      await this.sessions.updateSession(session, dbSession);
+
+      await this.outboxEvents.insertEvents(
+        [
+          createResearchRequestedOutboxEvent({
+            executionId,
+            phase,
+            retryCount,
+          }),
+        ],
+        dbSession,
+      );
+    });
 
     // Return immediately because the actual retry runs asynchronously in a worker.
     return {

@@ -196,6 +196,7 @@ export class ResearchQuerySessionService {
           userId,
           title,
           initialQuery: initialMessage || title,
+          generatedNameStatus: "pending",
         },
         dbSession,
       );

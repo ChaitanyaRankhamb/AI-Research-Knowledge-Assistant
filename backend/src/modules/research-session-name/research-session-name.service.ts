@@ -1,7 +1,15 @@
 import { AppError } from "../../Error/appError";
 import { llmProvider, type LlmPort } from "../research-query/llm";
 import { RESEARCH_SESSION_NAME_SYSTEM_PROMPT } from "./system-prompt";
-import { researchSessionRepo, userRepo } from "../../database";
+import {
+  outboxEventRepo,
+  researchSessionRepo,
+  runInTransaction,
+  userRepo,
+} from "../../database";
+import type { TransactionRunner } from "../../entities/common/persistence";
+import { createSessionNamingRequestedOutboxEvent } from "../../entities/outbox/outboxEvent";
+import type { IOutboxEventRepository } from "../../entities/outbox/outboxEventRepo";
 import type { IResearchSessionRepository } from "../../entities/research-session/researchSessionRepo";
 import type { UserRepository } from "../../entities/user/userRepo";
 import {
@@ -17,7 +25,9 @@ export interface ResearchSessionNameDeps {
   findSessionById: IResearchSessionRepository["findById"];
   setGeneratedNameStatus: IResearchSessionRepository["setGeneratedNameStatus"];
   saveGeneratedName: IResearchSessionRepository["saveGeneratedName"];
-  namingQueue: Pick<SessionNamingQueuePort, "enqueue" | "isJobInFlight">;
+  namingQueue: Pick<SessionNamingQueuePort, "isJobInFlight">;
+  outboxEvents: Pick<IOutboxEventRepository, "insertEvents">;
+  runTransaction: TransactionRunner;
   llm: LlmPort;
 }
 
@@ -46,6 +56,8 @@ export class ResearchSessionNameService {
           researchSessionRepo,
         ),
       namingQueue: deps.namingQueue ?? sessionNamingQueue,
+      outboxEvents: deps.outboxEvents ?? outboxEventRepo,
+      runTransaction: deps.runTransaction ?? runInTransaction,
       // Inject LlmPort so session naming works with any LLM adapter.
       llm: deps.llm ?? llmProvider,
     };
@@ -88,27 +100,23 @@ export class ResearchSessionNameService {
       }
     }
 
-    // Mark the name-generation request as pending before adding it to the queue.
-    const statusUpdated = await this.deps.setGeneratedNameStatus(
-      sessionId,
-      "pending",
-    );
-    if (!statusUpdated) {
-      throw new AppError("Research session not found", 404);
-    }
-
-    try {
-      // Add the session-naming job for background processing via SessionNamingQueuePort.
-      await this.deps.namingQueue.enqueue({ sessionId, userId });
-    } catch (error: unknown) {
-      // Mark the request as failed if the job could not be enqueued.
-      await this.deps.setGeneratedNameStatus(
+    // Atomically mark naming pending and record the outbox event in one transaction.
+    await this.deps.runTransaction(async (dbSession) => {
+      const statusUpdated = await this.deps.setGeneratedNameStatus(
         sessionId,
-        "failed",
-        error instanceof Error ? error.message : String(error),
+        "pending",
+        null,
+        dbSession,
       );
-      throw error;
-    }
+      if (!statusUpdated) {
+        throw new AppError("Research session not found", 404);
+      }
+
+      await this.deps.outboxEvents.insertEvents(
+        [createSessionNamingRequestedOutboxEvent({ sessionId, userId })],
+        dbSession,
+      );
+    });
 
     // Return immediately without waiting for the LLM to generate the name.
     return { status: "pending" };
