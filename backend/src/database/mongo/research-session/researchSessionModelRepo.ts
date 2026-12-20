@@ -150,12 +150,16 @@ export class MongoResearchSessionRepository
     id: string,
     status: "pending" | "processing" | "failed",
     error: string | null = null,
+    session?: TransactionSession,
   ): Promise<boolean> {
     if (!Types.ObjectId.isValid(id)) return false;
+    const clientSession = session as ClientSession | undefined;
     const result = await ResearchSessionModel.updateOne(
       { _id: new Types.ObjectId(id) },
       { $set: { generatedNameStatus: status, generatedNameError: error } },
-    ).exec();
+    )
+      .session(clientSession ?? null)
+      .exec();
     return result.matchedCount === 1;
   }
 

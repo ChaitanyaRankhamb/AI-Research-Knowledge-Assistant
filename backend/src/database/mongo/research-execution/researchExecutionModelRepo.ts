@@ -209,14 +209,18 @@ export class MongoResearchExecutionRepository
     this.requireMatched(result.matchedCount, executionId);
   }
 
-  async prepareRetry(executionId: string): Promise<number> {
+  async prepareRetry(
+    executionId: string,
+    session?: TransactionSession,
+  ): Promise<number> {
+    const clientSession = session as ClientSession | undefined;
     const execution = await ResearchExecutionModel.findOneAndUpdate(
       { executionId, status: "failed" },
       {
         $inc: { retryCount: 1 },
         $set: { status: "pending", error: null },
       },
-      { returnDocument: "after" },
+      { returnDocument: "after", session: clientSession },
     ).exec();
     if (!execution) {
       throw new Error(
