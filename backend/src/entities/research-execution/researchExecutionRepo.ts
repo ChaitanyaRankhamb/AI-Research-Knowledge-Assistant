@@ -49,7 +49,10 @@ export interface IResearchExecutionRepository {
     input: ResearchExecutionInput,
     session?: TransactionSession,
   ): Promise<void>;
-  prepareRetry(executionId: string): Promise<number>;
+  prepareRetry(
+    executionId: string,
+    session?: TransactionSession,
+  ): Promise<number>;
   findExecutionIdsBySessionId(
     sessionId: string,
     session?: TransactionSession,

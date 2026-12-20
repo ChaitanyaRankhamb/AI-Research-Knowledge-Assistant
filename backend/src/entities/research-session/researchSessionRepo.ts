@@ -51,6 +51,7 @@ export interface IResearchSessionRepository {
     id: string,
     status: "pending" | "processing" | "failed",
     error?: string | null,
+    session?: TransactionSession,
   ): Promise<boolean>;
   saveGeneratedName(id: string, name: string): Promise<boolean>;
   findById(
