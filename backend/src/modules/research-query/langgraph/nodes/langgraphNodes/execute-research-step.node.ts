@@ -40,6 +40,8 @@ function formatRelevantFindings(
     .join("\n\n");
 }
 
+const INTERNAL_STEP_MAX_OUTPUT_TOKENS = 2500;
+
 /**
  * Executes one research task using web search, document context,
  * previous task findings, and the LLM.
@@ -61,27 +63,31 @@ async function executeSingleTask(
     `[LangGraph Node: executeConcurrentResearchStepsNode] Researching task "${step.title}" (${step.id}) [dependsOn: [${(step.dependsOn || []).join(", ")}]]...`,
   );
 
-  // Build a search query using the main research question and task title.
-  const searchQuery = `${state.query || ""} ${step.title}`.trim();
+  // Skip web search for dependent/synthesis steps; only independent steps query Tavily.
+  const hasDependencies = Boolean(step.dependsOn && step.dependsOn.length > 0);
   let webResults: SearchResultItem[] = [];
-  try {
-    // Fetch relevant web sources via the injected search provider adapter.
-    webResults = await webSearch.search(searchQuery, { maxResults: 3 });
-  } catch (error: unknown) {
-    const formatted = logWorkflowError(
-      `executeTask:${step.id}:${webSearch.providerName}`,
-      error,
-      {
-        stepId: step.id,
-        stepTitle: step.title,
-        searchQuery,
-      },
-    );
-    throw new WorkflowError({
-      ...formatted,
-      service: webSearch.providerName,
-      message: `${webSearch.providerName} search failed: ${formatted.message}`,
-    });
+  if (!hasDependencies) {
+    // Build a search query using the main research question and task title.
+    const searchQuery = `${state.query || ""} ${step.title}`.trim();
+    try {
+      // Fetch relevant web sources via the injected search provider adapter.
+      webResults = await webSearch.search(searchQuery, { maxResults: 3 });
+    } catch (error: unknown) {
+      const formatted = logWorkflowError(
+        `executeTask:${step.id}:${webSearch.providerName}`,
+        error,
+        {
+          stepId: step.id,
+          stepTitle: step.title,
+          searchQuery,
+        },
+      );
+      throw new WorkflowError({
+        ...formatted,
+        service: webSearch.providerName,
+        message: `${webSearch.providerName} search failed: ${formatted.message}`,
+      });
+    }
   }
 
   // Format search results so the LLM can use them as evidence.
@@ -155,11 +161,10 @@ Investigate and provide substantive findings for this task in markdown text. Do 
   let result: string;
   try {
     // Generate research findings using the LLM.
-    result = await llm.generateResponse([
-      systemMessage,
-      ...historyMessages,
-      humanMessage,
-    ]);
+    result = await llm.generateResponse(
+      [systemMessage, ...historyMessages, humanMessage],
+      { maxOutputTokens: INTERNAL_STEP_MAX_OUTPUT_TOKENS },
+    );
   } catch (error: unknown) {
     const formatted = logWorkflowError(`executeTask:${step.id}`, error, {
       stepId: step.id,
@@ -176,17 +181,20 @@ Investigate and provide substantive findings for this task in markdown text. Do 
       `[LangGraph Node: executeConcurrentResearchStepsNode] Task "${step.title}" (${step.id}) returned empty output; executing direct fallback prompt...`,
     );
     try {
-      result = await llm.generateResponse([
-        {
-          role: "system",
-          content:
-            "You are an expert technical researcher. Provide thorough, detailed research findings directly in plain markdown text. Do not output any tool calls or function calls.",
-        },
-        {
-          role: "user",
-          content: `Provide substantive research findings for: ${step.title}.\nObjective: ${step.description || step.title}\nContext/Evidence:\n${webEvidence || "Analyze standard framework documentation and best practices."}`,
-        },
-      ]);
+      result = await llm.generateResponse(
+        [
+          {
+            role: "system",
+            content:
+              "You are an expert technical researcher. Provide thorough, detailed research findings directly in plain markdown text. Do not output any tool calls or function calls.",
+          },
+          {
+            role: "user",
+            content: `Provide substantive research findings for: ${step.title}.\nObjective: ${step.description || step.title}\nContext/Evidence:\n${webEvidence || "Analyze standard framework documentation and best practices."}`,
+          },
+        ],
+        { maxOutputTokens: INTERNAL_STEP_MAX_OUTPUT_TOKENS },
+      );
     } catch (fallbackError) {
       console.warn(
         `[LangGraph] Fallback prompt for "${step.title}" failed:`,
@@ -345,10 +353,10 @@ export async function executeConcurrentResearchStepsNode(
       readySteps.map((s) => ({ id: s.id, status: "in_progress" as const })),
     );
 
-    // Run independent tasks with a maximum of two concurrent workers.
+    // Run all ready tasks in the current wave concurrently.
     const settledResults = await executeTasksWithConcurrency(
       readySteps,
-      2,
+      readySteps.length,
       async (step) => {
         if (!executionId) {
           // Execute directly when MongoDB execution tracking is not enabled.
